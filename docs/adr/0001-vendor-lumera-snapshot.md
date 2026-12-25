@@ -1,6 +1,6 @@
 # ADR-0001: Pin Lumera OCR as an unchanged vendor snapshot behind an adapter
 
-- **Status:** Accepted for local Phase 1; public redistribution gated on owner licence confirmation.
+- **Status:** Accepted for local Phase 1; owner confirmed on 2026-12-25 that the source is theirs and may be used; third-party dependency licences still require review.
 - **Date:** 2026-12-25
 
 ## Context
@@ -19,4 +19,4 @@ Lumera's `work/shallows-ingest` contains reusable local OCR code (engine fallbac
 
 - Vendored tests run unchanged in CI; the two `tests/test_integration.py` tests expect a sibling `data/` directory and are expected to skip in CareerPilot because Lumera data is intentionally absent.
 - Reused code remains reproducible and easy to audit against the manifest; updating it requires an explicit snapshot refresh.
-- The repository owner must confirm rights to vendor/publish this code and third-party dependencies (notably PyMuPDF licensing) before any public distribution or commercial deployment. Until then, do not push the vendored snapshot to a public remote.
+- The repository owner confirmed on 2026-12-25 that the Lumera source is theirs and may be used/published in this project. Third-party dependency licences (notably PyMuPDF AGPL/commercial) and any future commercial distribution still require the owner's licence review.
