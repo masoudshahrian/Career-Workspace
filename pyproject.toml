@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "careerpilot-ai"
+version = "0.1.0"
+description = "CareerPilot AI Phase 1 foundation and OCR adapter"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110,<1.0",
+    "uvicorn>=0.29,<1.0",
+    "pymupdf>=1.24,<2.0",
+    "Pillow>=10",
+    "pytesseract>=0.3.10",
+    "numpy>=1.24,<3",
+    "opencv-python-headless>=4.8",
+    "scikit-image>=0.21",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "openpyxl>=3.1"]
+
+[tool.setuptools]
+package-dir = {"" = "packages"}
+packages = ["ocr_adapter"]
+
+[tool.pytest.ini_options]
+pythonpath = ["packages", "apps", "tests"]
+testpaths = ["tests"]
+addopts = "-ra"

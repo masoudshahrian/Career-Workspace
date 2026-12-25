@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python-and-ocr:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install system OCR packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng fonts-dejavu-core libglib2.0-0 libgomp1
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+      - name: Adapter tests + real Tesseract smoke
+        env:
+          CAREERPILOT_OCR_SMOKE: "1"
+        run: python -m pytest -q
+      - name: Unchanged vendored Lumera tests (2 integration tests skip without Lumera data)
+        working-directory: vendor/lumera/shallows-ingest
+        run: python -m pytest -q -p no:cacheprovider
+
+  docker:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose file
+        run: docker compose -f infra/docker-compose.yml config
+      - name: Build target image (Python 3.12 + Tesseract)
+        run: docker build -f infra/Dockerfile -t careerpilot-ai:ci .
+      - name: Container adapter tests + Tesseract smoke
+        run: docker run --rm -e CAREERPILOT_OCR_SMOKE=1 careerpilot-ai:ci python -m pytest -q
+      - name: Container unchanged vendored tests
+        run: docker run --rm -w /app/vendor/lumera/shallows-ingest careerpilot-ai:ci python -m pytest -q -p no:cacheprovider
+      - name: Container skeleton checks
+        run: |
+          docker run --rm careerpilot-ai:ci python -c "from api.main import app; assert app.title == 'CareerPilot API'"
+          docker run --rm careerpilot-ai:ci python -m worker.main --check

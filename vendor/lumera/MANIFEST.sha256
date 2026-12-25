@@ -1,0 +1,34 @@
+# Vendored Lumera shallows-ingest snapshot manifest
+# Source: C:/Users/User/Desktop/career-workspace/Lumera-take-home-ai-engineer/work/shallows-ingest
+# Snapshot date: 2026-12-25
+# Attribution: Lumera take-home OCR pipeline (author-supplied work); licence confirmation pending (see docs/adr/0001-vendor-lumera-snapshot.md)
+# Scope: unchanged Python source and tests only; no data, outputs, reports, diagnostics, or scenario docs
+# Verify from vendor/lumera: python -c "..."; lines below are sha256sum-compatible
+adbc940041e939b5fcf6a2924e3b747ae713fa11148e989fa3c3401f9f329502  shallows-ingest/core/__init__.py
+e24a1c4405bfbcd014dbc8c2e27adb76e74585ea22e3c5c54dae8c3b0b56cb06  shallows-ingest/core/discovery.py
+7921e16f85cb5ae3474a5d9f3821fe980cb2cab3ab4ac41ad22bc0f9e0c5ef74  shallows-ingest/core/errors.py
+0c88fa367ddf754c38d601bcb8e5ab96cc0086478e794fa82ae979c7d810dfb1  shallows-ingest/core/models.py
+746b2f6c1bb98e9828d7a928fe4b63f080df29a6a6be6e4a96f26c371e5bbc35  shallows-ingest/core/normalize.py
+853a470858ecbe3576a0ca296681929e2dac277e2798b71bdaf21ab2b8fde168  shallows-ingest/core/ocr.py
+b7a71162a4d2f9a088ba4f1b5dfff338b0ba777100ea3075bb6ac7a00c5b6175  shallows-ingest/core/pipeline.py
+c6fa5eb66992b3367fd598b29e76c4f81dd17563e93b4579cf39f66cc3e97392  shallows-ingest/core/preprocess.py
+639771c403d547b11427f753f9dbb885004f71125e6671a2938e8da9aee54dc7  shallows-ingest/core/registry.py
+f86e0cf63d6f6ea660fd385742c76f7d6645ea751fad16cff68ad04c168c656d  shallows-ingest/core/serialization.py
+21d12b21acea7825826cdbf667d679e297fb364457989c90fb743988f52c0f28  shallows-ingest/extractors/__init__.py
+c8780b26bb4ebcec2e63e24f865a85b7ef111495fa51b8fe51158d9a60b8ebe4  shallows-ingest/extractors/base.py
+f430bbccbb2b2da639c88ad148d6fe9566970f583e0a05642a425496dd439011  shallows-ingest/extractors/chat.py
+a2f15531812fe2ca5e8aec2d572367358089a3be0c608e19b05b2d310447ffd8  shallows-ingest/extractors/image.py
+9d7ddcf4322521feccb2a8f6f7987181dd30530c5258c526d61c7dfcd651f6f7  shallows-ingest/extractors/markdown.py
+27f9ffc10cf3d492bfec3bc200aab1ac09a2adb318f7fd00ec899cee1ab2e199  shallows-ingest/extractors/pdf.py
+23216e409b834ca6c20c168fd66b18932168dc318b3482833737b0a39d6a693e  shallows-ingest/extractors/tabular.py
+9afff0f1facf0047bfa98f684e474dbd6f605c86b3718e6ba2997a84cb518cb6  shallows-ingest/extractors/text_patterns.py
+09f45346985a8e887507c250973d6bea6a43ea8742b48643d264242f40d55795  shallows-ingest/extractors/xlsx.py
+0f1de6dfb9c66af47edb0a724116f5d73a23801034787024ac932949c2d5e5d5  shallows-ingest/ingest.py
+3969cb88ce9ce5ec5bc919d96bf89dbaf8e9e2734d82f19b804eb064b7ad9c9f  shallows-ingest/tests/conftest.py
+d553c99b57b323e0e3f884bbee61edc09075d88ad75fe6215387588636040050  shallows-ingest/tests/test_extractors.py
+b9b819f4aa838714a0ef7bed31892c708934fa3a5f81f838b78bea12849c151e  shallows-ingest/tests/test_integration.py
+0a1c5c3d6b765603c231f78cca152af5ee9ae27e454c63459bd2db64a4519d5a  shallows-ingest/tests/test_models.py
+27407e76f6a6a53fa26d4de81d8863cfef475da3928785b1a65c0b7969508fa3  shallows-ingest/tests/test_normalize.py
+8f19b060706c2501dd15fe376ec12c6cb695487f8c01ed3938b614796d663fc9  shallows-ingest/tests/test_ocr.py
+409c1f78eed19e9480b9c996f5dd8e22cc1e276150e29f90cae2a1dc384331bf  shallows-ingest/tests/test_pipeline.py
+bfabafc4863ab62760f19832482815b0193048c5d7652fe05389e94ea9e99368  shallows-ingest/tests/test_preprocess.py
