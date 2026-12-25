@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from matching import analyze_job_description, build_profile_evidence, extract_requirement_terms
+from matching import analyze_job_description, build_profile_evidence, extract_requirement_terms, generate_cover_letter
 
 
 def _profile() -> dict:
@@ -161,3 +161,64 @@ def test_empty_job_description_is_safe() -> None:
     analysis = analyze_job_description("   ", _profile())
     assert analysis["matched"] == [] and analysis["gaps"] == []
     assert analysis["term_count"] == 0 and analysis["coverage_percent"] == 0.0
+
+
+def test_cover_letter_is_deterministic_grounded_and_cited() -> None:
+    profile = _profile()
+    profile["educations"] = [
+        {
+            "id": "edu-1",
+            "claim_id": "claim-edu",
+            "method": "manual",
+            "is_manual": True,
+            "warnings": [],
+            "institution": "Example University",
+            "degree": "B.Sc.",
+            "field_of_study": "Computer Science",
+            "location": None,
+            "description": None,
+            "start_raw": "2016",
+            "end_raw": "2020",
+            "start_year": 2016,
+            "start_month": None,
+            "end_year": 2020,
+            "end_month": None,
+            "is_current": False,
+            "date_precision": "year",
+        }
+    ]
+    jd = (
+        "Requirements:\n"
+        "- Python and SQL\n"
+        "- Docker\n"
+        "- Kubernetes\n"
+    )
+    analysis = analyze_job_description(jd, profile)
+    letter = generate_cover_letter(
+        profile,
+        job_title="Backend Engineer",
+        company="Example Corp",
+        analysis=analysis,
+    )
+    content = letter["content"]
+    assert "Backend Engineer" in content
+    assert "Example Corp" in content
+    assert "Python" in content and "Docker" in content
+    # Gap terms must never be claimed as candidate evidence in the letter.
+    assert "Kubernetes" not in content
+    assert "Terraform" not in content
+    assert "Jane Example" in content
+    assert "Example Co" in content
+    assert "Example University" in content
+    citation_claims = {item["claim_id"] for item in letter["citations"]}
+    assert {"claim-name", "claim-exp", "claim-docker", "claim-edu"} <= citation_claims
+    assert letter["used_terms"]
+    assert "Kubernetes" in letter["gap_terms"]
+    again = generate_cover_letter(
+        profile,
+        job_title="Backend Engineer",
+        company="Example Corp",
+        analysis=analysis,
+    )
+    assert again["content"] == content
+    assert again["citations"] == letter["citations"]

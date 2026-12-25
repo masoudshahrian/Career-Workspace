@@ -165,9 +165,43 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
       <textarea id="job-text" spellcheck="false" required placeholder="Paste the job description here..."></textarea>
       <p id="job-msg" class="msg"></p>
     </form>
+    <h3>Upload job description file</h3>
+    <form id="job-upload-form" class="row">
+      <input id="job-file" type="file" accept=".pdf,.docx,.txt" required>
+      <input id="job-file-title" type="text" maxlength="200" placeholder="Job title (optional)">
+      <input id="job-file-company" type="text" maxlength="200" placeholder="Company (optional)">
+      <button type="submit" class="primary">Upload &amp; analyze</button>
+      <span id="job-upload-msg" class="msg"></span>
+    </form>
     <div id="job-result"></div>
     <h3>Saved job descriptions</h3>
     <div id="jobs-list"></div>
+  </section>
+
+  <section id="applications-section">
+    <h2>Application tracker</h2>
+    <p class="hint">Track application status and generate a cover letter grounded strictly in your reviewed profile and the linked job description.</p>
+    <form id="application-form">
+      <div class="row">
+        <select id="application-job"><option value="">No linked job</option></select>
+        <input id="application-title" type="text" maxlength="200" placeholder="Title">
+        <input id="application-company" type="text" maxlength="200" placeholder="Company">
+        <select id="application-status">
+          <option value="saved">Saved</option>
+          <option value="applied">Applied</option>
+          <option value="interviewing">Interviewing</option>
+          <option value="offer">Offer</option>
+          <option value="rejected">Rejected</option>
+          <option value="withdrawn">Withdrawn</option>
+        </select>
+        <input id="application-applied" type="date" title="Applied date">
+        <button type="submit" class="primary">Add application</button>
+      </div>
+      <input id="application-notes" type="text" maxlength="5000" placeholder="Notes (optional)" style="margin-top:.35rem;width:100%">
+      <p id="application-msg" class="msg"></p>
+    </form>
+    <div id="applications-list"></div>
+    <div id="application-detail"></div>
   </section>
 </div>
 
@@ -179,6 +213,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
   const authMsg = $('auth-msg'), uploadMsg = $('upload-msg'), manualMsg = $('manual-msg');
   const docsBody = $('docs-body'), claimsList = $('claims-list'), profileSummary = $('profile-summary');
   const jobsList = $('jobs-list'), jobResult = $('job-result'), jobMsg = $('job-msg');
+  const applicationsList = $('applications-list'), applicationDetail = $('application-detail'), applicationMsg = $('application-msg');
   let authMode = 'login';
 
   const manualSkeletons = {
@@ -520,6 +555,14 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
   async function refreshJobs(){
     try {
       const data = await api('/api/v1/jobs');
+      const jobSelect = $('application-job');
+      const currentJob = jobSelect.value;
+      const options = [el('option', {value: '', text: 'No linked job'})];
+      for (const job of data.jobs) {
+        options.push(el('option', {value: job.id, text: (job.title || 'Untitled role') + (job.company ? ' — ' + job.company : '')}));
+      }
+      jobSelect.replaceChildren(...options);
+      if (data.jobs.some(job => job.id === currentJob)) jobSelect.value = currentJob;
       jobsList.replaceChildren();
       if (!data.jobs.length) {
         jobsList.appendChild(el('p', {className: 'hint', text: 'No job descriptions saved yet.'}));
@@ -578,6 +621,145 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     window.location.href = '/api/v1/profile/export';
   });
 
+  $('job-upload-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const fileInput = $('job-file');
+    if (!fileInput.files.length) return;
+    const form = new FormData();
+    form.append('file', fileInput.files[0]);
+    if ($('job-file-title').value) form.append('title', $('job-file-title').value);
+    if ($('job-file-company').value) form.append('company', $('job-file-company').value);
+    const msg = $('job-upload-msg');
+    msg.className = 'msg';
+    msg.textContent = 'Uploading and extracting...';
+    try {
+      const data = await api('/api/v1/jobs/upload', {method: 'POST', body: form});
+      $('job-upload-form').reset();
+      msg.textContent = 'Uploaded and analyzed.';
+      renderJobAnalysis(data.job);
+      await refreshJobs();
+    } catch (error) {
+      msg.className = 'msg error';
+      msg.textContent = error.message;
+    }
+  });
+
+  const APPLICATION_STATUSES = ['saved', 'applied', 'interviewing', 'offer', 'rejected', 'withdrawn'];
+
+  function renderApplicationDetail(app){
+    applicationDetail.replaceChildren();
+    if (!app) return;
+    applicationDetail.appendChild(el('h3', {text: (app.title || 'Untitled application') + (app.company ? ' — ' + app.company : '')}));
+    applicationDetail.appendChild(el('p', {className: 'hint', text: 'Status: ' + app.status + (app.applied_at ? ' · Applied: ' + app.applied_at : '')}));
+    if (app.notes) applicationDetail.appendChild(el('p', {className: 'hint', text: 'Notes: ' + app.notes}));
+    const row = el('div', {className: 'row'});
+    const statusSelect = el('select');
+    for (const status of APPLICATION_STATUSES) {
+      const option = el('option', {value: status, text: status});
+      if (status === app.status) option.selected = true;
+      statusSelect.appendChild(option);
+    }
+    row.appendChild(statusSelect);
+    row.appendChild(actionButton('Update status', '', async () => {
+      try {
+        const data = await api('/api/v1/applications/' + app.id, {
+          method: 'PATCH',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({status: statusSelect.value})
+        });
+        renderApplicationDetail(data.application);
+        await refreshApplications();
+      } catch (error) { alert(error.message); }
+    }));
+    row.appendChild(actionButton(app.cover_letter ? 'Regenerate cover letter' : 'Generate grounded cover letter', 'primary', async () => {
+      try {
+        const data = await api('/api/v1/applications/' + app.id + '/cover-letter', {method: 'POST'});
+        renderApplicationDetail(data.application);
+        await refreshApplications();
+      } catch (error) { alert(error.message); }
+    }));
+    applicationDetail.appendChild(row);
+    if (app.cover_letter) {
+      applicationDetail.appendChild(el('h3', {text: 'Grounded cover letter'}));
+      applicationDetail.appendChild(el('pre', {text: app.cover_letter}));
+      const evidence = app.cover_letter_evidence || {};
+      const cites = evidence.citations || [];
+      if (cites.length) {
+        const wrap = el('div', {className: 'panel', style: 'margin-top:.5rem'}, [el('h3', {text: 'Citations used in this letter'})]);
+        for (const cite of cites) {
+          wrap.appendChild(el('div', {className: 'hint', text: (cite.field_path || '') + (cite.claim_id ? ' · claim ' + String(cite.claim_id).slice(0, 8) : '')}));
+          wrap.appendChild(el('div', {className: 'evidence', text: cite.snippet || ''}));
+        }
+        applicationDetail.appendChild(wrap);
+      }
+    } else {
+      applicationDetail.appendChild(el('p', {className: 'hint', text: app.job_description_id ? 'No cover letter generated yet.' : 'Link a job description to generate a grounded cover letter.'}));
+    }
+  }
+
+  async function refreshApplications(){
+    try {
+      const data = await api('/api/v1/applications');
+      applicationsList.replaceChildren();
+      if (!data.applications.length) {
+        applicationsList.appendChild(el('p', {className: 'hint', text: 'No applications tracked yet.'}));
+        return;
+      }
+      for (const app of data.applications) {
+        const row = el('div', {className: 'panel', style: 'margin-bottom:.5rem'}, [
+          el('div', {className: 'row'}, [
+            el('strong', {text: app.title || 'Untitled application'}),
+            app.company ? el('span', {className: 'hint', text: app.company}) : null,
+            el('span', {className: 'badge', text: app.status}),
+            app.has_cover_letter ? el('span', {className: 'badge accepted', text: 'cover letter'}) : null
+          ])
+        ]);
+        const actions = el('div', {className: 'row', style: 'margin-top:.35rem'});
+        actions.appendChild(actionButton('View', '', async () => {
+          try { const detail = await api('/api/v1/applications/' + app.id); renderApplicationDetail(detail.application); }
+          catch (error) { alert(error.message); }
+        }));
+        actions.appendChild(actionButton('Delete', 'danger', async () => {
+          if (!confirm('Delete this application?')) return;
+          try { await api('/api/v1/applications/' + app.id, {method: 'DELETE'}); applicationDetail.replaceChildren(); await refreshApplications(); }
+          catch (error) { alert(error.message); }
+        }));
+        row.appendChild(actions);
+        applicationsList.appendChild(row);
+      }
+    } catch (error) {
+      if (error.status === 401) return;
+      applicationsList.replaceChildren(el('p', {className: 'msg error', text: error.message}));
+    }
+  }
+
+  $('application-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    applicationMsg.className = 'msg';
+    const payload = {
+      job_description_id: $('application-job').value || null,
+      title: $('application-title').value || null,
+      company: $('application-company').value || null,
+      status: $('application-status').value,
+      applied_at: $('application-applied').value || null,
+      notes: $('application-notes').value || null
+    };
+    try {
+      const data = await api('/api/v1/applications', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      $('application-form').reset();
+      applicationMsg.textContent = 'Application added.';
+      renderApplicationDetail(data.application);
+      await refreshApplications();
+    } catch (error) {
+      applicationMsg.className = 'msg error';
+      applicationMsg.textContent = error.message;
+    }
+  });
+
   $('filter-status').addEventListener('change', refreshQueue);
   $('filter-section').addEventListener('change', refreshQueue);
   $('refresh-queue').addEventListener('click', () => { refreshQueue(); refreshProfile(); });
@@ -620,7 +802,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     who.textContent = 'Signed in as ' + ((me.user && (me.user.display_name || me.user.email)) || 'user');
     authSection.hidden = true; workspace.hidden = false;
     await refreshDocs();
-    await Promise.all([refreshQueue(), refreshProfile(), refreshJobs()]);
+    await Promise.all([refreshQueue(), refreshProfile(), refreshJobs(), refreshApplications()]);
   }
 
   refreshAll();

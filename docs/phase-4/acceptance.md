@@ -1,19 +1,26 @@
 # Phase 4 Acceptance Evidence — Reviewed Profile Export and Job-Description Matching
 
 - **Date:** 2026-12-25
-- **Status:** Complete for the selected Phase 4 MVP slice (profile JSON export + deterministic job-description matching)
-- **Scope:** Phase 4 only: reviewed-profile export, job-description persistence/analysis/re-analysis/delete, ownership isolation, deterministic evidence-cited matching, and minimal UI integration. No cover letters, application tracker, or LLM features.
+- **Status:** Complete for Phase 4 (profile JSON export, deterministic job-description matching, application tracker, grounded cover-letter drafting, and JD file upload)
+- **Scope:** Phase 4: reviewed-profile export, job-description persistence/analysis/re-analysis/delete/file-upload, application tracker, deterministic evidence-cited matching and cover letters, ownership isolation, and minimal UI integration. No LLM features.
 
 ## Deliverables
 
-- **Matching package:** `packages/matching/jd.py` + `packages/matching/__init__.py`
+- **Matching package:** `packages/matching/jd.py` + `packages/matching/cover_letter.py` + `packages/matching/__init__.py`
   - English/Persian skill lexicon and alias matching, stopword-filtered requirement tokens.
   - `build_profile_evidence` indexes only canonical profile fields/section rows with their claim IDs.
   - `analyze_job_description` returns matched terms with citations (`claim_id`, `field_path`, `section`, `snippet`), gaps, counts, coverage, profile row version, and pending-claim count.
-- **Persistence and migration:** migration `0004_phase4_jobs` and `JobDescription` model (`job_descriptions` table with ownership FK, raw job text, analysis JSONB, timestamps, cascade delete). `packages/persistence/jobs.py` provides create/list/get/re-analyze/delete helpers and audit events (`job.created`, `job.reanalyzed`, `job.deleted`).
-- **API:** `apps/api/main.py` adds `GET /api/v1/profile/export`, `POST /api/v1/jobs`, `GET /api/v1/jobs`, `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/analyze`, `DELETE /api/v1/jobs/{id}`; health reports `phase-4-product-workflow`; version `0.4.0`.
-- **UI:** `apps/api/index.html` adds a reviewed-profile JSON download button and a job-description form with saved-job list, cited match/gap display, re-analyze, and delete actions.
-- **Docs/CI:** `docs/adr/0004-phase-4-job-matching.md`, `docs/phase-4/scope.md`, `docs/phase-4/acceptance.md`, updated `README.md`, and Phase 4 tests added to the CI integration job.
+  - `generate_cover_letter` builds deterministic grounded text from reviewed profile facts and matched job terms only, with per-fact citations and explicit gap terms (never claimed in the letter).
+- **Persistence and migrations:**
+  - `0004_phase4_jobs` / `JobDescription` (`job_descriptions`) with profile ownership, raw text, analysis JSONB, cascade delete; helpers in `packages/persistence/jobs.py`.
+  - `0005_phase4_applications` / `JobApplication` (`job_applications`) with optional job link (SET NULL on job delete), status enum check, applied date, notes, grounded cover letter + evidence JSONB; helpers in `packages/persistence/applications.py`.
+  - Audit events for job and application lifecycle actions (`job.*`, `application.*`) carry metadata/counts only.
+- **API:** `apps/api/main.py` adds:
+  - Phase 4 job matching: `GET /api/v1/profile/export`, `POST /api/v1/jobs`, `POST /api/v1/jobs/upload` (PDF/DOCX/TXT), `GET /api/v1/jobs`, `GET /api/v1/jobs/{id}`, `POST /api/v1/jobs/{id}/analyze`, `DELETE /api/v1/jobs/{id}`.
+  - Tracker/cover letter: `POST/GET /api/v1/applications`, `GET/PATCH/DELETE /api/v1/applications/{id}`, `POST /api/v1/applications/{id}/cover-letter`.
+  - Health reports `phase-4-product-workflow`; API version `0.4.0`.
+- **UI:** `apps/api/index.html` adds profile JSON download, job-description paste form, JD file upload, saved-job matching view with citations/gaps, application tracker with status updates, and grounded cover-letter view with citations.
+- **Docs/CI:** `docs/adr/0004-phase-4-job-matching.md`, `docs/adr/0005-phase-4-tracker-and-cover-letter.md`, `docs/phase-4/scope.md`, `docs/phase-4/acceptance.md`, updated `README.md`, and Phase 4 tests in the CI integration job.
 
 ## Verified evidence
 
@@ -21,7 +28,7 @@ Host (Windows, Python 3.14.6, no FastAPI/SQLAlchemy on host):
 
 ```text
 python -m pytest -q -p no:cacheprovider
-43 passed, 4 skipped
+44 passed, 4 skipped
 ```
 
 Container (Python 3.12 runtime image layered on Phase 2 image; disposable PostgreSQL 16 + Redis 7; real Tesseract smoke enabled):
@@ -32,7 +39,7 @@ docker run --rm --network cp4net \
   -e CAREERPILOT_TEST_DATABASE_URL=postgresql+psycopg://careerpilot:careerpilot_dev_only@cp4-pg:5432/careerpilot_test \
   -e CAREERPILOT_TEST_REDIS_URL=redis://cp4-redis:6379/0 \
   careerpilot-ai:phase4-fix python -m pytest -q -p no:cacheprovider
-55 passed, 1 warning in 300.35s
+58 passed, 1 warning in 182.30s
 ```
 
 Alembic:
@@ -54,10 +61,14 @@ JS syntax check for the updated UI: `node --check` exited 0.
 5. **Re-analysis reflects profile changes** — adding a manual Kubernetes skill and calling `POST /api/v1/jobs/{id}/analyze` moves Kubernetes from gaps to matched.
 6. **Delete and audit** — deleting a job returns 200, leaves no `job_descriptions` row, and records `job.deleted` (alongside `job.created` and `job.reanalyzed`).
 7. **Validation** — empty text returns `422`; whitespace-only text returns `422 INVALID_JOB_DESCRIPTION`; missing job returns `404 JOB_NOT_FOUND`.
+8. **JD file upload** — TXT and DOCX uploads produce saved job descriptions with extracted text and analysis; unsupported extensions return `415`, empty files return `400 EMPTY_FILE`.
+9. **Application tracker** — creates applications optionally linked to a job, fills title/company from the linked job, supports status filtering/updating, validates status enum (`422 INVALID_APPLICATION_STATUS`), and enforces ownership (`404` for other users).
+10. **Grounded cover letter** — generation requires a linked job (`409 JOB_REQUIRED` otherwise), cites reviewed claim IDs, includes only matched profile facts, omits gap terms, persists the letter/evidence, and is deterministic across repeated generations.
+11. **Application audit/delete** — deleting applications removes rows and records `application.created`, `application.updated`, `application.cover_letter_generated`, and `application.deleted` events without letter text in audit state.
 
 ## Limitations / open items
 
-- Job descriptions are pasted text; server-side JD file upload is not included in this slice.
+- Cover letters are deterministic structured templates (not LLM prose); style customization and LLM drafting remain future work (Phase 6).
+- Uploaded JD files are processed synchronously in the request; OCR-heavy scanned PDFs are bounded by existing adapter/size limits but should be moved to an async job if needed at scale.
 - Matching is deterministic term matching against a finite lexicon plus requirement tokens; results are not a quantified job-fit score and must not be presented as one.
-- Cover letters, application tracking, and LLM grounding remain future work (Phase 4 extension or Phase 6).
 - Phase 5 production hardening (auth/security/retention/backup/licence) remains open.

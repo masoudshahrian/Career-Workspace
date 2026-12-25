@@ -19,8 +19,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from helpers import make_docx, p_text
 from persistence.config import Settings, normalize_database_url
-from persistence.models import AuditEvent, JobDescription
+from persistence.models import AuditEvent, JobApplication, JobDescription
 
 TEST_DB = os.environ.get("CAREERPILOT_TEST_DATABASE_URL")
 TEST_REDIS = os.environ.get("CAREERPILOT_TEST_REDIS_URL", "redis://localhost:6379/0")
@@ -33,6 +34,7 @@ if not TEST_DB:
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TABLES = (
     "audit_events",
+    "job_applications",
     "job_descriptions",
     "links",
     "skills",
@@ -226,3 +228,186 @@ def test_job_description_validation_and_whitespace_rejection(app):
     assert missing.status_code == 404
     assert missing.json()["detail"]["code"] == "JOB_NOT_FOUND"
     assert client.get("/api/v1/jobs").status_code == 200
+
+
+def test_job_description_file_upload_txt_and_docx(app, tmp_path: Path):
+    client = TestClient(app)
+    _register(client, "upload4@example.test")
+    _manual_skill(client, "Python")
+
+    txt_response = client.post(
+        "/api/v1/jobs/upload",
+        files={
+            "file": (
+                "jd.txt",
+                b"Requirements:\n- Python\n- Kubernetes\n",
+                "text/plain",
+            )
+        },
+        data={"title": "Platform Engineer", "company": "Example Corp"},
+    )
+    assert txt_response.status_code == 201, txt_response.text
+    txt_job = txt_response.json()["job"]
+    assert txt_job["title"] == "Platform Engineer"
+    assert "Requirements" in txt_job["raw_text"]
+    assert txt_job["analysis"]["matched_count"] >= 1
+    assert "Kubernetes" in {gap["label"] for gap in txt_job["analysis"]["gaps"]}
+
+    docx_path = make_docx(
+        tmp_path / "jd.docx",
+        p_text("Requirements:") + p_text("Docker") + p_text("Terraform"),
+    )
+    docx_response = client.post(
+        "/api/v1/jobs/upload",
+        files={
+            "file": (
+                "jd.docx",
+                docx_path.read_bytes(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+        data={"title": "DevOps Engineer"},
+    )
+    assert docx_response.status_code == 201, docx_response.text
+    docx_job = docx_response.json()["job"]
+    assert "Docker" in docx_job["raw_text"]
+    assert docx_job["analysis"]["gap_count"] >= 1
+
+    bad_extension = client.post(
+        "/api/v1/jobs/upload",
+        files={"file": ("jd.exe", b"MZ-not-allowed", "application/octet-stream")},
+    )
+    assert bad_extension.status_code == 415
+    empty = client.post(
+        "/api/v1/jobs/upload",
+        files={"file": ("empty.txt", b"", "text/plain")},
+    )
+    assert empty.status_code == 400
+    assert empty.json()["detail"]["code"] == "EMPTY_FILE"
+
+
+def test_application_tracker_and_grounded_cover_letter(app):
+    alice = TestClient(app)
+    bob = TestClient(app)
+    _register(alice, "tracker@example.test")
+    _register(bob, "tracker-bob@example.test")
+
+    name_claim = alice.post(
+        "/api/v1/profile/claims",
+        json={"field_path": "contact.full_name", "normalized_value": {"value": "Jane Example"}},
+    )
+    assert name_claim.status_code == 201
+    python_claim = _manual_skill(alice, "Python")
+    docker_claim = _manual_skill(alice, "Docker")
+    experience = alice.post(
+        "/api/v1/profile/claims",
+        json={
+            "field_path": "experience.entry",
+            "normalized_value": {
+                "title": "Software Engineer",
+                "company": "Example Co",
+                "description": "Built Python services with Docker.",
+                "start_year": 2020,
+                "end_year": 2022,
+                "date_precision": "year",
+            },
+        },
+    )
+    assert experience.status_code == 201, experience.text
+
+    job = alice.post(
+        "/api/v1/jobs",
+        json={
+            "title": "Backend Engineer",
+            "company": "Example Corp",
+            "text": "Requirements:\n- Python\n- Docker\n- Kubernetes\n",
+        },
+    )
+    assert job.status_code == 201, job.text
+    job_id = job.json()["job"]["id"]
+
+    created = alice.post(
+        "/api/v1/applications",
+        json={
+            "job_description_id": job_id,
+            "status": "applied",
+            "applied_at": "2026-12-20",
+            "notes": "Referred by a friend",
+        },
+    )
+    assert created.status_code == 201, created.text
+    application = created.json()["application"]
+    app_id = application["id"]
+    assert application["title"] == "Backend Engineer"
+    assert application["company"] == "Example Corp"
+    assert application["status"] == "applied"
+    assert application["applied_at"] == "2026-12-20"
+    assert application["cover_letter"] is None
+
+    listed = alice.get("/api/v1/applications")
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()["applications"]] == [app_id]
+
+    # Cross-user isolation.
+    assert bob.get("/api/v1/applications").json()["applications"] == []
+    assert bob.get(f"/api/v1/applications/{app_id}").status_code == 404
+    assert bob.patch(
+        f"/api/v1/applications/{app_id}", json={"status": "offer"}
+    ).status_code == 404
+    assert bob.post(f"/api/v1/applications/{app_id}/cover-letter").status_code == 404
+    assert bob.delete(f"/api/v1/applications/{app_id}").status_code == 404
+
+    updated = alice.patch(
+        f"/api/v1/applications/{app_id}", json={"status": "interviewing"}
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["application"]["status"] == "interviewing"
+    bad_status = alice.patch(
+        f"/api/v1/applications/{app_id}", json={"status": "ghosted"}
+    )
+    assert bad_status.status_code == 422
+    assert bad_status.json()["detail"]["code"] == "INVALID_APPLICATION_STATUS"
+
+    letter = alice.post(f"/api/v1/applications/{app_id}/cover-letter")
+    assert letter.status_code == 200, letter.text
+    detail = letter.json()["application"]
+    content = detail["cover_letter"]
+    assert content and "Backend Engineer" in content and "Example Corp" in content
+    assert "Python" in content and "Docker" in content
+    assert "Kubernetes" not in content
+    assert "Jane Example" in content
+    evidence = detail["cover_letter_evidence"]
+    used_claim_ids = {item["claim_id"] for item in evidence["citations"]}
+    assert {python_claim, docker_claim} & used_claim_ids
+    assert "Kubernetes" in evidence["gap_terms"]
+    assert evidence["pending_claims"] == 0
+
+    # A second generation is deterministic and the letter is persisted.
+    again = alice.post(f"/api/v1/applications/{app_id}/cover-letter")
+    assert again.status_code == 200
+    assert again.json()["application"]["cover_letter"] == content
+
+    # Applications without a linked job cannot generate a cover letter.
+    standalone = alice.post(
+        "/api/v1/applications",
+        json={"title": "Standalone role", "company": "Example Org", "status": "saved"},
+    )
+    assert standalone.status_code == 201, standalone.text
+    standalone_id = standalone.json()["application"]["id"]
+    assert alice.post(
+        f"/api/v1/applications/{standalone_id}/cover-letter"
+    ).status_code == 409
+
+    deleted = alice.delete(f"/api/v1/applications/{app_id}")
+    assert deleted.status_code == 200
+    assert alice.get(f"/api/v1/applications/{app_id}").status_code == 404
+    assert alice.delete(f"/api/v1/applications/{standalone_id}").status_code == 200
+    with Session(app.state.engine) as session:
+        assert session.scalar(select(func.count()).select_from(JobApplication)) == 0
+        actions = set(session.scalars(select(AuditEvent.action)).all())
+    assert {
+        "application.created",
+        "application.updated",
+        "application.cover_letter_generated",
+        "application.deleted",
+    } <= actions

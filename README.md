@@ -1,6 +1,6 @@
 # CareerPilot AI
 
-Phase 0 audit (completed and approved) is in `docs/audit/`. Phase 1 adds the repository foundation and an evidence-bearing OCR adapter around a pinned snapshot of the Lumera OCR code. Phase 2 adds secure document ingestion: PostgreSQL schema/migrations, local auth/sessions, private local object storage, upload/progress API with a minimal progress UI, Redis wakeup queue + isolated worker lifecycle, structured page/block evidence persistence, audit events, ownership checks, and hard-delete flow. Phase 3 adds deterministic CV extraction and human review: evidence-linked proposed claims, accept/edit/reject/reset workflow, manual profile entries, canonical reviewed profile tables with claim provenance, and a review UI. Phase 4 adds reviewed-profile JSON export and deterministic job-description matching with evidence citations and gap reporting, plus a minimal matching UI.
+Phase 0 audit (completed and approved) is in `docs/audit/`. Phase 1 adds the repository foundation and an evidence-bearing OCR adapter around a pinned snapshot of the Lumera OCR code. Phase 2 adds secure document ingestion: PostgreSQL schema/migrations, local auth/sessions, private local object storage, upload/progress API with a minimal progress UI, Redis wakeup queue + isolated worker lifecycle, structured page/block evidence persistence, audit events, ownership checks, and hard-delete flow. Phase 3 adds deterministic CV extraction and human review: evidence-linked proposed claims, accept/edit/reject/reset workflow, manual profile entries, canonical reviewed profile tables with claim provenance, and a review UI. Phase 4 adds reviewed-profile JSON export, deterministic job-description matching with evidence citations and gap reporting, server-side JD file upload (PDF/DOCX/TXT), an application tracker, and deterministic grounded cover-letter drafting with per-fact citations, plus the corresponding UI.
 
 ## Layout
 
@@ -65,14 +65,21 @@ docker compose -f infra/docker-compose.yml up -d --build
 #   GET  /api/v1/profile/export         (download reviewed canonical JSON)
 #   POST /api/v1/profile/claims         (explicit manual entry)
 #   POST /api/v1/jobs                   (paste JD -> deterministic evidence-cited analysis)
+#   POST /api/v1/jobs/upload            (PDF/DOCX/TXT JD file -> extracted text + analysis)
 #   GET  /api/v1/jobs, GET /api/v1/jobs/{id}, POST /api/v1/jobs/{id}/analyze, DELETE /api/v1/jobs/{id}
+#   POST /api/v1/applications           (tracked application, optional linked job)
+#   GET  /api/v1/applications, GET/PATCH/DELETE /api/v1/applications/{id}
+#   POST /api/v1/applications/{id}/cover-letter  (deterministic grounded letter + citations)
 ```
 
-Phase 4 job matching compares a pasted job description against only the reviewed
-canonical profile and returns cited matched terms plus gaps. It is deterministic
-term matching over an English/Persian skill lexicon and requirement tokens, not a
-semantic fit score; see `docs/adr/0004-phase-4-job-matching.md` and
-`docs/phase-4/scope.md`.
+Phase 4 job matching compares a pasted or uploaded job description against only
+the reviewed canonical profile and returns cited matched terms plus gaps. It is
+deterministic term matching over an English/Persian skill lexicon and requirement
+tokens, not a semantic fit score. The application tracker stores status/applied
+date/notes, and cover letters are grounded templates using only reviewed profile
+facts and matched terms (gap terms are never claimed). See
+`docs/adr/0004-phase-4-job-matching.md`, `docs/adr/0005-phase-4-tracker-and-cover-letter.md`,
+and `docs/phase-4/scope.md`.
 
 Container tests:
 

@@ -1,9 +1,8 @@
 # Phase 4 MVP Scope — Reviewed Profile Export and Job-Description Matching
 
 - **Date:** 2026-12-25
-- **Status:** Approved scope for Phase 4 implementation (user instruction: "فاز 4 رو شروع کن")
-- **Workflows selected:** reviewed profile JSON export + deterministic job-description matching.
-- **Non-goals for this slice:** cover-letter generation, application tracker, LLM extraction/generation, job-board integrations.
+- **Status:** Completed Phase 4 scope: reviewed profile JSON export + deterministic job-description matching + application tracker + grounded cover letters + JD file upload.
+- **Non-goals for this slice:** LLM extraction/generation, job-board integrations, user-editable letter templates, analytics dashboards.
 
 ## 1. User flows
 
@@ -19,6 +18,13 @@
 4. The user can list/view saved job descriptions, recompute the analysis after
    changing reviewed profile data (`POST /api/v1/jobs/{id}/analyze`), and delete
    a job description.
+5. The user can upload a job-description file (PDF/DOCX/TXT) instead of pasting
+   text (`POST /api/v1/jobs/upload`).
+6. The user can create tracked applications (optionally linked to a job
+   description), update status/applied date/notes, and delete applications.
+7. For an application linked to a job description, the user can generate a
+   deterministic cover letter grounded in reviewed profile claims and cited
+   matched terms; gap terms are never claimed in the letter.
 
 ## 2. Grounding rules
 
@@ -37,6 +43,13 @@
 | `GET` | `/api/v1/jobs/{id}` | Full job text + analysis with citations |
 | `POST` | `/api/v1/jobs/{id}/analyze` | Recompute against the current reviewed profile |
 | `DELETE` | `/api/v1/jobs/{id}` | Delete owned job description |
+| `POST` | `/api/v1/jobs/upload` | Upload PDF/DOCX/TXT job description and analyze it |
+| `POST` | `/api/v1/applications` | Create a tracked application (optional job link) |
+| `GET` | `/api/v1/applications` | List owned applications |
+| `GET` | `/api/v1/applications/{id}` | Application detail incl. cover letter and citations |
+| `PATCH` | `/api/v1/applications/{id}` | Update status/title/company/applied date/notes |
+| `POST` | `/api/v1/applications/{id}/cover-letter` | Generate/refresh a grounded cover letter |
+| `DELETE` | `/api/v1/applications/{id}` | Delete owned application |
 
 ## 4. Acceptance checks
 
@@ -45,4 +58,7 @@
 - Cross-user tests prove another user cannot read/re-analyze/delete the job.
 - Re-analysis after adding a missing reviewed skill closes that gap.
 - Profile export excludes pending/rejected claims and includes schema metadata.
+- JD file upload accepts TXT and DOCX (and rejects unsupported/empty files).
+- Application tracker enforces ownership, validates statuses, and persists linked jobs.
+- Grounded cover letter includes matched profile facts with claim citations and never includes gap terms.
 - All tests remain synthetic; no real CV/JD PII is committed.

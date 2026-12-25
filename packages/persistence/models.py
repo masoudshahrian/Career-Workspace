@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -495,6 +496,36 @@ class JobDescription(Base):
     __table_args__ = (
         CheckConstraint("char_length(raw_text) > 0", name="ck_job_descriptions_text_nonempty"),
         Index("ix_job_descriptions_profile_created", "profile_id", "created_at"),
+    )
+
+
+class JobApplication(Base):
+    __tablename__ = "job_applications"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("candidate_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    job_description_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("job_descriptions.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    company: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="saved", server_default="saved")
+    applied_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_letter: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_letter_evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    cover_letter_generated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('saved', 'applied', 'interviewing', 'offer', 'rejected', 'withdrawn')",
+            name="ck_job_applications_status",
+        ),
+        Index("ix_job_applications_profile_created", "profile_id", "created_at"),
     )
 
 

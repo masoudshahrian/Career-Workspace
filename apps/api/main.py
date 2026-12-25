@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+import tempfile
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,7 @@ from ingestion.validation import (
     validate_metadata,
 )
 from extraction import ClaimValidationError
-from ocr_adapter import PIPELINE_VERSION
+from ocr_adapter import DefaultDocumentProcessor, DocumentType, PIPELINE_VERSION, ResultStatus
 from persistence.auth import (
     add_audit_event,
     authenticate_user,
@@ -57,6 +58,17 @@ from persistence.jobs import (
     job_summary,
     list_owned_jobs,
     refresh_job,
+)
+from persistence.applications import (
+    ApplicationError,
+    application_detail,
+    application_summary,
+    create_application,
+    delete_application_record,
+    generate_application_cover_letter,
+    get_owned_application,
+    list_owned_applications,
+    update_application,
 )
 from persistence.review import (
     ClaimReviewError,
@@ -111,6 +123,23 @@ class JobDescriptionRequest(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     company: str | None = Field(default=None, max_length=200)
     text: str = Field(min_length=1, max_length=100_000)
+
+
+class ApplicationCreateRequest(BaseModel):
+    job_description_id: uuid.UUID | None = None
+    title: str | None = Field(default=None, max_length=200)
+    company: str | None = Field(default=None, max_length=200)
+    status: str | None = Field(default=None, max_length=32)
+    applied_at: date | None = None
+    notes: str | None = Field(default=None, max_length=5000)
+
+
+class ApplicationUpdateRequest(BaseModel):
+    status: str | None = Field(default=None, max_length=32)
+    title: str | None = Field(default=None, max_length=200)
+    company: str | None = Field(default=None, max_length=200)
+    applied_at: date | None = None
+    notes: str | None = Field(default=None, max_length=5000)
 
 
 def _user_public(user: User) -> dict:
@@ -599,6 +628,86 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise api_error(422, "INVALID_JOB_DESCRIPTION", str(exc)) from exc
         return JSONResponse({"job": job_detail(job)}, status_code=201)
 
+    @app.post("/api/v1/jobs/upload", status_code=201)
+    def create_job_from_file(
+        request: Request,
+        file: UploadFile = File(...),
+        title: str | None = Form(default=None),
+        company: str | None = Form(default=None),
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> JSONResponse:
+        settings_obj: Settings = request.app.state.settings
+        try:
+            sanitized_name, extension, _expected_mime = validate_metadata(
+                file.filename, file.content_type
+            )
+        except UploadValidationError as exc:
+            raise api_error(exc.status_code, exc.code, exc.message) from exc
+        if extension not in {".pdf", ".docx", ".txt"}:
+            file.file.close()
+            raise api_error(
+                415,
+                "UNSUPPORTED_FORMAT",
+                "Job description file must be PDF, DOCX, or TXT",
+            )
+        title_value = (title or "").strip()[:200] or None
+        company_value = (company or "").strip()[:200] or None
+        try:
+            with tempfile.TemporaryDirectory(prefix="careerpilot-job-") as temp_dir:
+                path = Path(temp_dir) / sanitized_name
+                size = 0
+                with path.open("wb") as target:
+                    while True:
+                        chunk = file.file.read(64 * 1024)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        if size > settings_obj.max_upload_bytes:
+                            raise api_error(
+                                413,
+                                "FILE_TOO_LARGE",
+                                "Upload exceeds maximum allowed size",
+                            )
+                        target.write(chunk)
+                if size == 0:
+                    raise api_error(400, "EMPTY_FILE", "Uploaded file is empty")
+                try:
+                    validate_content(path, extension)
+                except UploadValidationError as exc:
+                    raise api_error(exc.status_code, exc.code, exc.message) from exc
+                result = DefaultDocumentProcessor().process(path, DocumentType.OTHER)
+                if result.status == ResultStatus.REFUSED:
+                    raise api_error(
+                        422,
+                        result.error_code or "UNREADABLE_FILE",
+                        result.error_message or "Could not read job description file",
+                    )
+                text_parts = [
+                    block.text
+                    for page in result.pages
+                    for block in page.blocks
+                    if block.text and block.text.strip()
+                ]
+                raw_text = "\n".join(text_parts).strip()
+                if not raw_text:
+                    raise api_error(
+                        422,
+                        "UNREADABLE_FILE",
+                        "No readable text found in job description file",
+                    )
+        finally:
+            file.file.close()
+        job = create_job_record(
+            db,
+            user_id=user.id,
+            title=title_value,
+            company=company_value,
+            raw_text=raw_text,
+        )
+        db.commit()
+        return JSONResponse({"job": job_detail(job)}, status_code=201)
+
     @app.get("/api/v1/jobs")
     def list_jobs(
         user: User = Depends(get_current_user),
@@ -643,6 +752,111 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         delete_job_record(db, job, user_id=user.id)
         db.commit()
         return {"status": "deleted", "job_id": str(job_id)}
+
+    @app.post("/api/v1/applications", status_code=201)
+    def create_application_endpoint(
+        payload: ApplicationCreateRequest,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> JSONResponse:
+        try:
+            app_record = create_application(
+                db,
+                user_id=user.id,
+                job_description_id=payload.job_description_id,
+                title=payload.title,
+                company=payload.company,
+                status=payload.status,
+                applied_at=payload.applied_at,
+                notes=payload.notes,
+            )
+            db.commit()
+        except ApplicationError as exc:
+            db.rollback()
+            raise api_error(exc.status_code, exc.code, exc.message) from exc
+        return JSONResponse(
+            {"application": application_detail(app_record)}, status_code=201
+        )
+
+    @app.get("/api/v1/applications")
+    def list_applications(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        apps = list_owned_applications(db, user_id=user.id)
+        return {"applications": [application_summary(app_record) for app_record in apps]}
+
+    @app.get("/api/v1/applications/{application_id}")
+    def get_application(
+        application_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        app_record = get_owned_application(
+            db, user_id=user.id, application_id=application_id
+        )
+        if app_record is None:
+            raise api_error(404, "APPLICATION_NOT_FOUND", "Application not found")
+        return {"application": application_detail(app_record)}
+
+    @app.patch("/api/v1/applications/{application_id}")
+    def update_application_endpoint(
+        application_id: uuid.UUID,
+        payload: ApplicationUpdateRequest,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        app_record = get_owned_application(
+            db, user_id=user.id, application_id=application_id, for_update=True
+        )
+        if app_record is None:
+            raise api_error(404, "APPLICATION_NOT_FOUND", "Application not found")
+        fields = payload.model_dump(exclude_unset=True)
+        kwargs: dict[str, Any] = {}
+        for field_name in ("status", "title", "company", "applied_at", "notes"):
+            if field_name in fields:
+                kwargs[field_name] = fields[field_name]
+        try:
+            update_application(db, app_record, user_id=user.id, **kwargs)
+            db.commit()
+        except ApplicationError as exc:
+            db.rollback()
+            raise api_error(exc.status_code, exc.code, exc.message) from exc
+        return {"application": application_detail(app_record)}
+
+    @app.post("/api/v1/applications/{application_id}/cover-letter")
+    def generate_cover_letter_endpoint(
+        application_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        app_record = get_owned_application(
+            db, user_id=user.id, application_id=application_id, for_update=True
+        )
+        if app_record is None:
+            raise api_error(404, "APPLICATION_NOT_FOUND", "Application not found")
+        try:
+            generate_application_cover_letter(db, app_record, user_id=user.id)
+            db.commit()
+        except ApplicationError as exc:
+            db.rollback()
+            raise api_error(exc.status_code, exc.code, exc.message) from exc
+        return {"application": application_detail(app_record)}
+
+    @app.delete("/api/v1/applications/{application_id}")
+    def delete_application(
+        application_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        app_record = get_owned_application(
+            db, user_id=user.id, application_id=application_id, for_update=True
+        )
+        if app_record is None:
+            raise api_error(404, "APPLICATION_NOT_FOUND", "Application not found")
+        delete_application_record(db, app_record, user_id=user.id)
+        db.commit()
+        return {"status": "deleted", "application_id": str(application_id)}
 
     @app.post("/api/v1/profile/claims", status_code=201)
     def add_manual_profile_claim(
