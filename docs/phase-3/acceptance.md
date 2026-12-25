@@ -88,7 +88,7 @@ delete_status= 200 after_delete_profile_full_name= None
 
 - Confirms uvicorn serves the review UI, the worker extracts claims, accepting a claim projects it into `profile_field_sources`, the profile view excludes the remaining 6 pending claims, and document hard-delete removes the document-derived canonical value.
 
-Fresh `docker build -f infra/Dockerfile` note: a clean rebuild was attempted for Phase 3; the dependency download step hit transient network errors/hash mismatch from the package mirror, so the tested `careerpilot-ai:phase3` image was produced by layering the updated source (including `pyproject.toml` with the new `extraction` package) onto the Phase 2 image and re-running the editable install. `.github/workflows/ci.yml` continues to run the full `docker build` path.
+Fresh Dockerfile build: local attempts on this Windows host hit transient package-mirror download/hash errors, so the local `careerpilot-ai:phase3` image above was built by layering the updated source (including `pyproject.toml` with the new `extraction` package) onto the Phase 2 image and re-running the editable install. The GitHub Actions `CI` run for commit `1521f69` completed successfully (`run 51815750402`), including the `docker` job that performs a clean `docker build -f infra/Dockerfile` and the container test suite.
 
 ## Manual acceptance on the approved private CV (outside Git)
 
@@ -138,5 +138,5 @@ evidence_linked= 66 / 66
 - One claim per section entry; the UI edits the entry as JSON. Split/merge of multi-role entries is deferred.
 - `profile_field_claims` keeps one canonical scalar per field; accepting a newer claim replaces the previous link without deleting the earlier claim.
 - `profile.headline`/`contact.location` and some non-standard section headings may be missed by the current rules.
-- Fresh Dockerfile rebuild evidence is pending a clean dependency-mirror run; CI remains the authoritative full build check.
+- A clean local Dockerfile rebuild still depends on a stable package mirror; the GitHub Actions `docker` job provides the authoritative clean-build evidence.
 - Public redistribution of the vendored Lumera snapshot remains gated on owner licence confirmation (ADR-0001), and Phase 2 temporary security defaults (ADR-0002) still apply.
