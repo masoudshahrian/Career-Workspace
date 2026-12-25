@@ -290,7 +290,7 @@ class ProfileClaim(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "review_status IN ('pending', 'accepted', 'edited', 'rejected')",
+            "review_status IN ('pending', 'accepted', 'edited', 'rejected', 'superseded')",
             name="ck_profile_claims_review_status",
         ),
         CheckConstraint(

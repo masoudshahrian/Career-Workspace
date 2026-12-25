@@ -10,7 +10,7 @@
   - `dates.py` parses `YYYY`, `Mon YYYY`, `YYYY-MM`, `YYYY/MM`, `MM/YYYY`, ranges with `-`/`–`/`—`/`to`, and `Present`/`Current`/`Now`/`Ongoing`. No day field exists; inverted/ambiguous dates are preserved with warnings.
   - `schema.py` defines supported field paths (`contact.*`, `profile.*`, `<section>.entry`), cleaning, validation, and normalization for skills/emails/phones/URLs/dates.
   - `extractor.py` detects section headings (summary, experience/experiences, education, skills, projects, certifications, links), contact fields, header/headline, experience/education/project/certification entries, skills, and links; every proposal carries a `document_block_id`, raw text, normalized JSON, method `deterministic_rule`, and extractor version `careerpilot-cv-rules-v1`.
-- **Migrations and models:** `migrations/versions/0002_phase3_review.py` and `packages/persistence/models.py` add `profile_field_claims`, `experiences`, `educations`, `projects`, `certifications`, `skills`, and `links`. Each canonical row has a unique `claim_id` FK (CASCADE) and `profile_id`; scalar fields are tied to the accepted claim via `profile_field_claims`.
+- **Migrations and models:** `migrations/versions/0002_phase3_review.py` and `packages/persistence/models.py` add `profile_field_claims`, `experiences`, `educations`, `projects`, `certifications`, `skills`, and `links`. Each canonical row has a unique `claim_id` FK (CASCADE) and `profile_id`; scalar fields are tied to the accepted claim via `profile_field_claims`. Migration `0003_claim_superseded` adds the `superseded` claim status used when a newer scalar claim replaces an earlier accepted/edited claim.
 - **Review workflow:** `packages/persistence/review.py` implements proposal storage (`store_extracted_claims`), listing/filters/counts, `accept`/`edit`/`reject`/`reset` transitions, `add_manual_claim`, canonical projection/removal, and `remove_document_claims` so hard-deleting a document detaches its derived canonical values (manual entries survive).
 - **Worker integration:** `packages/ingestion/jobs.py` runs extraction inside a savepoint at the end of `complete_run` for `cv` documents, replacing the previous pending proposals while retaining reviewed claims; extraction summary/warnings are stored in run metrics.
 - **API:** `apps/api/main.py` adds:
@@ -140,3 +140,24 @@ evidence_linked= 66 / 66
 - `profile.headline`/`contact.location` and some non-standard section headings may be missed by the current rules.
 - A clean local Dockerfile rebuild still depends on a stable package mirror; the GitHub Actions `docker` job provides the authoritative clean-build evidence.
 - Public redistribution of the vendored Lumera snapshot remains gated on owner licence confirmation (ADR-0001), and Phase 2 temporary security defaults (ADR-0002) still apply.
+
+## Post-review fixes (2026-12-25)
+
+After an end-to-end project review, the following defects were fixed:
+
+- **No silent truncation:** `packages/extraction/schema.py` validates raw text length before normalization and returns `422 INVALID_CLAIM_VALUE` for oversized scalar/entry values instead of truncating them.
+- **Date invariants:** months require a matching year, `date_precision="month"` requires start year+month, and known dates may not use `unknown` precision; certification months require an issued year.
+- **Scalar claim supersession:** accepting/editing/manual-adding a scalar claim marks other accepted/edited claims for the same field as `superseded` (audit `claim.superseded`, migration `0003_claim_superseded`), so exactly one canonical claim supplies a scalar field.
+- **Read-only profile GET:** `GET /api/v1/profile` no longer creates a `candidate_profiles` row or commits; registration/manual entry remain the creation paths.
+- **Delete ordering:** `DELETE /api/v1/documents/{id}` commits the database deletion first and then removes the stored object; storage cleanup failure is logged without leaving a dangling DB reference.
+- **Documentation:** outdated Phase 1/Phase 2 remote and Phase 3-deferred statements were corrected.
+
+Verification after these fixes:
+
+```text
+host:      36 passed, 3 skipped (integration/OCR smoke require container services)
+container: 46 passed, 1 warning in 86.51s (careerpilot-ai:phase3-fix built on the Phase 2 runtime image)
+alembic:   downgrade base -> upgrade head -> check: No new upgrade operations detected
+```
+
+The container suite includes the new `test_scalar_claim_supersede_semantics` integration test and expanded claim-validation unit assertions.

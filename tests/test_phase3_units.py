@@ -133,6 +133,27 @@ def test_claim_value_validation_rejects_unknown_fields_and_invalid_dates() -> No
     assert cleaned_experience["company"] == "Example Co"
     assert cleaned_experience["is_current"] is True
 
+    with pytest.raises(ClaimValidationError):
+        validate_claim_value("contact.full_name", {"value": "x" * 201})
+    with pytest.raises(ClaimValidationError):
+        validate_claim_value("profile.headline", {"value": "x" * 301})
+    with pytest.raises(ClaimValidationError):
+        validate_claim_value("project.entry", {"name": "x" * 301})
+    with pytest.raises(ClaimValidationError):
+        validate_claim_value("experience.entry", {"company": "Example Co", "start_month": 5})
+    with pytest.raises(ClaimValidationError):
+        validate_claim_value(
+            "experience.entry",
+            {
+                "company": "Example Co",
+                "start_year": 2020,
+                "start_month": 5,
+                "date_precision": "unknown",
+            },
+        )
+    with pytest.raises(ClaimValidationError):
+        validate_claim_value("certification.entry", {"name": "Cert", "issued_month": 5})
+
     inverted = validate_claim_value(
         "experience.entry",
         {"company": "Example Co", "start_year": 2024, "end_year": 2020, "date_precision": "year"},

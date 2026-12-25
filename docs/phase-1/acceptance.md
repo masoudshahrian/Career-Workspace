@@ -82,7 +82,7 @@ The approved reference CV copy remains only at `careerpilot-ai-private/Masoud Sh
 
 ## Known limits / open gates
 
-- Public redistribution of the vendored Lumera snapshot remains gated on owner licence confirmation (see ADR-0001); no GitHub remote is configured yet, so only local Git commits are possible.
+- Public redistribution of the vendored Lumera snapshot remains gated on owner licence confirmation (see ADR-0001); at the time of Phase 1 no GitHub remote was configured (the repository was later published to the user-specified remote; see `docs/phase-3/acceptance.md`).
 - Tesseract/EasyOCR real recognition accuracy is not claimed; Phase 1 provides synthetic unit tests and a live Tesseract smoke test on a generated image only.
 - DOCX parsing covers native body paragraphs/tables; image-only DOCX is explicitly refused (`IMAGE_ONLY_DOCX`), and headers/footers/text boxes are not parsed in Phase 1.
 - PDF page text-layer blocks depend on PyMuPDF block extraction; no OCR accuracy evaluation exists.

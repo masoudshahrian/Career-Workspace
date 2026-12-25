@@ -109,8 +109,8 @@ compose_config_exit=0
 ## Known limits / open gates
 
 - Phase 2 auth is a temporary local email/password implementation: no email verification, password reset, OAuth/SSO, rate limiting, or dummy-hash timing equalization; local disk storage has no encryption-at-rest or backup/restore policy; hard delete is a temporary default, not a final retention policy (see ADR-0002).
-- `profile_claims` exists in the schema and cascades on document deletion, but extraction/review APIs are intentionally deferred to Phase 3.
+- `profile_claims` exists in the schema and cascades on document deletion; extraction/review APIs were deferred to Phase 3 and implemented there (see `docs/phase-3/acceptance.md`).
 - Duplicate uploads are accepted and reported via `duplicate_of`; they are not rejected or deduplicated at the blob level in Phase 2.
 - OCR accuracy is not claimed; `processed` means readable content with page/block evidence, not correctness. The real Tesseract smoke covers a generated image only.
 - Pending product decisions (MVP scope, languages/Jalali, stack confirmation, auth/deployment, retention, LLM policy, licence approval) remain open.
-- Public redistribution of the vendored Lumera snapshot remains gated on owner licence confirmation (ADR-0001); no GitHub remote is configured, so only local Git commits are possible.
+- Public redistribution of the vendored Lumera snapshot remains gated on owner licence confirmation (ADR-0001); at the time of Phase 2 no GitHub remote was configured (the repository was later published to the user-specified remote; see `docs/phase-3/acceptance.md`).

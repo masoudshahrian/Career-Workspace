@@ -29,6 +29,7 @@ td,th{border-bottom:1px solid #e4e7eb;text-align:left;padding:.4rem;font-size:.8
 .badge.pending{background:#fff7ed;border-color:#fdba74;color:#9a3412}
 .badge.accepted,.badge.edited{background:#ecfdf5;border-color:#6ee7b7;color:#065f46}
 .badge.rejected{background:#fef2f2;border-color:#fca5a5;color:#991b1b}
+.badge.superseded{background:#f1f5f9;border-color:#cbd5e1;color:#475569}
 .badge.manual{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8}
 .panel{border:1px solid var(--line);border-radius:6px;padding:.6rem;background:#fbfdff;min-width:0}
 pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.78rem}
@@ -85,6 +86,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
           <option value="accepted">Accepted</option>
           <option value="edited">Edited</option>
           <option value="rejected">Rejected</option>
+          <option value="superseded">Superseded</option>
           <option value="all">All</option>
         </select>
       </label>
@@ -308,7 +310,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
       }
     }
 
-    if (claim.review_status === 'pending' || claim.review_status === 'accepted' || claim.review_status === 'edited') {
+    if (['pending', 'accepted', 'edited', 'superseded'].includes(claim.review_status)) {
       actions.appendChild(actionButton('Accept', 'primary', () => runAction('/api/v1/claims/' + claim.id + '/accept')));
       actions.appendChild(actionButton('Edit JSON', '', () => {
         editorWrap.hidden = !editorWrap.hidden;
@@ -348,7 +350,8 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
       const data = await api('/api/v1/claims?' + params.toString());
       const counts = data.counts || {};
       $('queue-counts').textContent = 'pending ' + (counts.pending || 0) + ' · accepted ' + (counts.accepted || 0)
-        + ' · edited ' + (counts.edited || 0) + ' · rejected ' + (counts.rejected || 0);
+        + ' · edited ' + (counts.edited || 0) + ' · rejected ' + (counts.rejected || 0)
+        + ' · superseded ' + (counts.superseded || 0);
       claimsList.replaceChildren();
       if (!data.claims.length) {
         claimsList.appendChild(el('p', {className: 'hint', text: 'No claims match this filter.'}));

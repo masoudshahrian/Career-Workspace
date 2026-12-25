@@ -454,6 +454,61 @@ def test_accept_edit_reject_reset_manual_and_canonical_provenance(app, settings,
     } <= audit_actions
 
 
+def test_scalar_claim_supersede_semantics(app, settings, tmp_path):
+    client = TestClient(app)
+    _register(client, "supersede@example.test")
+    _processed_document(client, settings, tmp_path)
+    claims = client.get("/api/v1/claims?limit=200").json()["claims"]
+    first = _claims_by_path(claims)["contact.full_name"][0]
+
+    accepted = client.post(f"/api/v1/claims/{first['id']}/accept")
+    assert accepted.status_code == 200, accepted.text
+    profile = client.get("/api/v1/profile").json()
+    assert profile["profile"]["full_name"] == "Jane Example"
+    assert profile["field_sources"]["contact.full_name"] == first["id"]
+
+    manual = client.post(
+        "/api/v1/profile/claims",
+        json={"field_path": "contact.full_name", "normalized_value": {"value": "New Name"}},
+    )
+    assert manual.status_code == 201, manual.text
+    manual_id = manual.json()["claim"]["id"]
+    assert client.get(f"/api/v1/claims/{first['id']}").json()["claim"]["review_status"] == "superseded"
+    profile = client.get("/api/v1/profile").json()
+    assert profile["profile"]["full_name"] == "New Name"
+    assert profile["field_sources"]["contact.full_name"] == manual_id
+    counts = client.get("/api/v1/claims?status=all").json()["counts"]
+    assert counts["superseded"] == 1
+    superseded = client.get("/api/v1/claims?status=superseded").json()["claims"]
+    assert [claim["id"] for claim in superseded] == [first["id"]]
+
+    # Re-accepting the superseded claim makes it canonical and supersedes the manual one.
+    re_accepted = client.post(f"/api/v1/claims/{first['id']}/accept")
+    assert re_accepted.status_code == 200, re_accepted.text
+    assert client.get(f"/api/v1/claims/{manual_id}").json()["claim"]["review_status"] == "superseded"
+    profile = client.get("/api/v1/profile").json()
+    assert profile["profile"]["full_name"] == "Jane Example"
+    assert profile["field_sources"]["contact.full_name"] == first["id"]
+
+    # Rejecting the canonical claim clears the field; superseded claims do not auto-revive.
+    rejected = client.post(f"/api/v1/claims/{first['id']}/reject")
+    assert rejected.status_code == 200, rejected.text
+    profile = client.get("/api/v1/profile").json()
+    assert profile["profile"]["full_name"] is None
+    assert "contact.full_name" not in profile["field_sources"]
+
+    # Reset and accept the previously superseded manual claim.
+    assert client.post(f"/api/v1/claims/{manual_id}/reset").status_code == 200
+    assert client.get(f"/api/v1/claims/{manual_id}").json()["claim"]["review_status"] == "pending"
+    assert client.post(f"/api/v1/claims/{manual_id}/accept").status_code == 200
+    profile = client.get("/api/v1/profile").json()
+    assert profile["profile"]["full_name"] == "New Name"
+    assert profile["field_sources"]["contact.full_name"] == manual_id
+    with Session(app.state.engine) as session:
+        actions = set(session.scalars(select(AuditEvent.action)).all())
+    assert "claim.superseded" in actions
+
+
 def test_document_delete_removes_claims_and_document_derived_canonical_data(app, settings, tmp_path):
     client = TestClient(app)
     _register(client, "cleanup@example.test")

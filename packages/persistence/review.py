@@ -39,7 +39,7 @@ from .models import (
     Skill,
 )
 
-REVIEW_STATUSES = ("pending", "accepted", "edited", "rejected")
+REVIEW_STATUSES = ("pending", "accepted", "edited", "rejected", "superseded")
 CANONICAL_STATUSES = frozenset({"accepted", "edited"})
 CLAIM_SECTIONS = (
     "contact",
@@ -332,20 +332,61 @@ def _apply_scalar(session: Session, claim: ProfileClaim) -> None:
         )
     )
     if link is None:
+        previous_claim_id = None
         link = ProfileFieldClaim(
             profile_id=claim.profile_id,
             field_path=claim.field_path,
             claim_id=claim.id,
         )
         session.add(link)
-    elif link.claim_id != claim.id:
+    else:
+        previous_claim_id = link.claim_id
         link.claim_id = claim.id
     old_value = getattr(profile, column)
-    if old_value != value or link.claim_id != claim.id:
+    if old_value != value or previous_claim_id != claim.id:
         setattr(profile, column, value)
         profile.row_version = int(profile.row_version or 0) + 1
         profile.updated_at = utcnow()
     session.flush()
+
+
+def _supersede_scalar_claims(
+    session: Session,
+    claim: ProfileClaim,
+    *,
+    user_id: uuid.UUID,
+) -> list[ProfileClaim]:
+    """Keep exactly one canonical claim for a scalar profile field."""
+
+    if claim.field_path not in SCALAR_COLUMNS:
+        return []
+    others = list(
+        session.scalars(
+            select(ProfileClaim).where(
+                ProfileClaim.profile_id == claim.profile_id,
+                ProfileClaim.field_path == claim.field_path,
+                ProfileClaim.review_status.in_(CANONICAL_STATUSES),
+                ProfileClaim.id != claim.id,
+            )
+        ).all()
+    )
+    now = utcnow()
+    for other in others:
+        before = other.review_status
+        other.review_status = "superseded"
+        other.reviewed_at = now
+        add_audit_event(
+            session,
+            user_id=user_id,
+            actor="user",
+            entity_type="profile_claim",
+            entity_id=other.id,
+            action="claim.superseded",
+            before_state={"review_status": before, "field_path": other.field_path},
+            after_state=_claim_audit_state(other),
+        )
+    session.flush()
+    return others
 
 
 def _recompute_scalar(
@@ -480,6 +521,7 @@ def accept_claim(
         claim.review_status = "accepted"
     claim.reviewed_at = utcnow()
     apply_claim(session, claim)
+    _supersede_scalar_claims(session, claim, user_id=user_id)
     action = "claim.edited" if claim.review_status == "edited" else "claim.accepted"
     add_audit_event(
         session,
@@ -513,6 +555,7 @@ def edit_claim(
     claim.review_status = "edited"
     claim.reviewed_at = utcnow()
     apply_claim(session, claim)
+    _supersede_scalar_claims(session, claim, user_id=user_id)
     add_audit_event(
         session,
         user_id=user_id,
@@ -602,6 +645,7 @@ def add_manual_claim(
     session.add(claim)
     session.flush()
     apply_claim(session, claim)
+    _supersede_scalar_claims(session, claim, user_id=user_id)
     add_audit_event(
         session,
         user_id=user_id,
@@ -740,9 +784,28 @@ def profile_dict(session: Session, *, user_id: uuid.UUID) -> dict:
         select(CandidateProfile).where(CandidateProfile.user_id == user_id)
     )
     if profile is None:
-        profile = CandidateProfile(user_id=user_id)
-        session.add(profile)
-        session.flush()
+        return {
+            "profile": {
+                "id": None,
+                "user_id": str(user_id),
+                "full_name": None,
+                "headline": None,
+                "email": None,
+                "phone": None,
+                "location": None,
+                "summary": None,
+                "row_version": 0,
+                "updated_at": None,
+            },
+            "field_sources": {},
+            "experiences": [],
+            "educations": [],
+            "projects": [],
+            "certifications": [],
+            "skills": [],
+            "links": [],
+            "pending_claims": 0,
+        }
     links = session.scalars(
         select(ProfileFieldClaim).where(ProfileFieldClaim.profile_id == profile.id)
     ).all()

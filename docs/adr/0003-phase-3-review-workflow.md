@@ -55,6 +55,9 @@ never be served as confirmed profile data.
    scalar to the newest remaining accepted claim/clear). Accept/edit on a
    rejected claim is refused with `409 CLAIM_REJECTED`. Unsupported field paths
    or invalid values return `422 INVALID_CLAIM_VALUE`.
+   For scalar fields, accepting, editing, or manually adding a claim marks any
+   other accepted/edited claim for the same field as `superseded` (audit action
+   `claim.superseded`), so exactly one canonical claim supplies each scalar.
 
 7. **Extraction runs at the end of worker completion.**
    `complete_run` persists blocks and calls `store_extracted_claims` inside a

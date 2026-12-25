@@ -103,13 +103,16 @@ class ClaimValidationError(ValueError):
     """Raised when a claim field path or value is invalid for review storage."""
 
 
-def clean_text(value: Any, *, max_length: int = 5000) -> str:
+def _normalize_text(value: Any) -> str:
     if value is None:
         return ""
     text = _CONTROL_RE.sub("", str(value)).replace("\r\n", "\n").replace("\r", "\n")
     text = "\n".join(line.strip() for line in text.split("\n"))
-    text = re.sub(r"[ \t]+", " ", text).strip()
-    return text[:max_length]
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def clean_text(value: Any, *, max_length: int = 5000) -> str:
+    return _normalize_text(value)[:max_length]
 
 
 def normalize_skill_name(value: str) -> str:
@@ -120,6 +123,8 @@ def _coerce_int(value: Any, label: str) -> int | None:
     if value is None or value == "":
         return None
     if isinstance(value, bool):
+        raise ClaimValidationError(f"{label} must be an integer")
+    if isinstance(value, float) and not value.is_integer():
         raise ClaimValidationError(f"{label} must be an integer")
     try:
         return int(value)
@@ -141,6 +146,10 @@ def _validate_date_fields(result: dict[str, Any]) -> None:
     for label, value in (("start_month", start_month), ("end_month", end_month)):
         if value is not None and not 1 <= value <= 12:
             raise ClaimValidationError(f"{label} is out of range")
+    if start_month is not None and start_year is None:
+        raise ClaimValidationError("start_month requires start_year")
+    if end_month is not None and end_year is None:
+        raise ClaimValidationError("end_month requires end_year")
     if is_current:
         if end_year is not None or end_month is not None:
             raise ClaimValidationError("current entries must not have end year/month")
@@ -165,6 +174,12 @@ def _validate_date_fields(result: dict[str, Any]) -> None:
         precision = "unknown"
     if precision not in _PRECISIONS:
         raise ClaimValidationError("date_precision must be year, month, or unknown")
+    if precision == "month" and (start_year is None or start_month is None):
+        raise ClaimValidationError("month precision requires start year and month")
+    if precision == "unknown" and any(
+        value is not None for value in (start_year, start_month, end_year, end_month)
+    ):
+        raise ClaimValidationError("known dates require year or month precision")
     result["date_precision"] = precision
     result["start_year"] = start_year
     result["end_year"] = end_year
@@ -192,7 +207,7 @@ def validate_claim_value(field_path: str, normalized_value: Any) -> dict[str, An
             raw_value = normalized_value.get("value")
         else:
             raw_value = normalized_value
-        value = clean_text(raw_value, max_length=max_length)
+        value = _normalize_text(raw_value)
         if not value:
             raise ClaimValidationError("value must not be empty")
         if len(value) > max_length:
@@ -240,7 +255,9 @@ def validate_claim_value(field_path: str, normalized_value: Any) -> dict[str, An
             limit = 300
         else:
             limit = 500
-        cleaned = clean_text(value, max_length=limit)
+        cleaned = _normalize_text(value)
+        if len(cleaned) > limit:
+            raise ClaimValidationError(f"{key} is too long")
         result[key] = cleaned or None
     if "warnings" in allowed:
         result["warnings"] = normalized_value.get("warnings", [])
@@ -266,6 +283,8 @@ def validate_claim_value(field_path: str, normalized_value: Any) -> dict[str, An
             raise ClaimValidationError("issued_year is out of range")
         if issued_month is not None and not 1 <= issued_month <= 12:
             raise ClaimValidationError("issued_month is out of range")
+        if issued_month is not None and issued_year is None:
+            raise ClaimValidationError("issued_month requires issued_year")
         result["issued_year"] = issued_year
         result["issued_month"] = issued_month
         warnings = result.get("warnings")

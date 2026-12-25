@@ -544,9 +544,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: User = Depends(get_current_user),
         db: Session = Depends(get_db),
     ) -> dict:
-        data = profile_dict(db, user_id=user.id)
-        db.commit()
-        return data
+        return profile_dict(db, user_id=user.id)
 
     @app.post("/api/v1/profile/claims", status_code=201)
     def add_manual_profile_claim(
@@ -584,6 +582,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if document is None:
             raise api_error(404, "DOCUMENT_NOT_FOUND", "Document not found")
+        storage_key = document.storage_key
         before = {
             "document_id": str(document.id),
             "document_type": document.document_type,
@@ -591,12 +590,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "mime_type": document.mime_type,
             "size_bytes": document.size_bytes,
             "sha256": document.sha256,
-            "storage_key": document.storage_key,
+            "storage_key": storage_key,
         }
-        try:
-            storage.delete(document.storage_key)
-        except StorageError as exc:
-            raise api_error(500, "STORAGE_ERROR", "Could not delete stored object") from exc
         remove_document_claims(db, document)
         db.delete(document)
         add_audit_event(
@@ -610,6 +605,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             after_state={"deleted": True, "hard_delete": True},
         )
         db.commit()
+        try:
+            storage.delete(storage_key)
+        except StorageError:
+            logger.warning(
+                "document_storage_cleanup_failed",
+                extra={"document_id": str(document_id)},
+            )
         return {"status": "deleted", "document_id": str(document_id)}
 
     return app

@@ -14,7 +14,7 @@
 6. **Worker execution:** each claimed run executes in a separate child process with a hard wall-clock timeout (`JOB_TIMEOUT_SECONDS`, default 120 s) and POSIX CPU/address-space limits (`JOB_MEMORY_MB`, default 1536 MiB) plus adapter file/page/pixel/XML limits. On timeout/worker error the run is retried with exponential backoff up to `WORKER_MAX_ATTEMPTS` (default 3), then marked `failed` with `metrics.dead_letter=true`. Adapter refusals are terminal (`refused`) and are not retried. Stale `running` leases older than `WORKER_STALE_SECONDS` are requeued or failed on worker startup/loop.
 7. **Retention/deletion:** temporary policy is hard delete: `DELETE /api/v1/documents/{id}` removes the stored object and deletes the document row, cascading processing runs/pages/blocks and profile claims; an audit event records metadata (hash/size/status/storage key), never document text. No soft-delete/retention window/backup policy is finalized here.
 8. **Observability/privacy:** worker logs are JSON with event names and IDs/status/error codes/duration/attempt counts only; document text, filenames, and exception text are not logged. Audit events store metadata only. API responses return the authenticated owner's own evidence blocks.
-9. **Scope:** `profile_claims` table exists for Phase 3 but no extraction/review endpoints are implemented; `users`/`candidate_profiles` support only account creation and profile ownership in Phase 2.
+9. **Scope:** `profile_claims` table exists for Phase 3 but no extraction/review endpoints are implemented in Phase 2 (Phase 3 implemented extraction/review in `docs/adr/0003-phase-3-review-workflow.md`); `users`/`candidate_profiles` support only account creation and profile ownership in Phase 2.
 
 ## Consequences / open gates
 
