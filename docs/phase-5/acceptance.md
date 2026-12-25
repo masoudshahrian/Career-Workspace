@@ -1,7 +1,7 @@
 # Phase 5 Acceptance Evidence — Hardening and Release Preparation
 
-- **Date:** 2026-12-25
-- **Status:** Implemented and locally verified for Phase 5 hardening slice; staging deployment/rollback and off-host backup/restore drills remain open for the target environment.
+- **Date:** 2026-12-25 (local staging/backup/restore/rollback drill executed 2026-12-26)
+- **Status:** Locally verified for Phase 5 hardening slice — tests, local Compose staging deployment, backup/restore drill, and rollback/roll-forward drill passed. External production sign-off remains environment-specific.
 - **Scope:** Rate limiting, account export/delete privacy operations, retention purge CLI, security/operations runbook, security checklist, log/privacy verification, and performance sanity measurement. Not a claim of production readiness for residual-risk items listed below.
 
 ## Deliverables
@@ -42,20 +42,85 @@ No new upgrade operations detected.
 alembic_exit=0
 ```
 
-Performance sanity (synthetic 50-page text-layer PDF, host PyMuPDF native path):
+Performance sanity (synthetic 50-page text-layer PDF):
 
 ```text
-status=processed pages=50 blocks=50 elapsed_ms=67 processing_ms=67 size_bytes=23018
+host (Windows Python 3.14 + PyMuPDF native):    status=processed pages=50 blocks=50 elapsed_ms=67 processing_ms=67
+container (Python 3.12 target runtime image):   status=processed pages=50 blocks=50 elapsed_ms=279
+```
+
+## Local staging, backup/restore, and rollback drill (2026-12-26)
+
+Executed locally with Docker Compose using the target runtime image `careerpilot-ai:phase5-local`
+(`api`, `worker`, `db` PostgreSQL 16, `redis` Redis 7; project `cp5stage`), all four containers healthy.
+
+**Staging smoke (HTTP against running API + worker):**
+
+```text
+health= 200 phase=phase-4-product-workflow
+ready= 200 {'status': 'ready', 'database': True, 'redis': True}
+cv_status= processed run= succeeded claims_proposed= 8
+pending_claims= 8
+profile_name_set= True skills= 3 experiences= 1
+job_matched= 2 job_gaps= 1
+cover_letter_chars= 488 citations= 5 gap_terms= ['Kubernetes']
+index_has_jobs= True index_has_tracker= True
+```
+
+**Log privacy check:** a synthetic CV containing marker `MONITOR_MARKER_XYZ` was
+uploaded and processed; `monitor_log_leaks=0` and `job_finished_present=True`
+in container logs.
+
+**Backup / restore drill:**
+
+```text
+pg_dump DB backup:        60097 bytes
+storage tar backup:       844 bytes
+restore target DB:        careerpilot_restore (fresh)
+table counts (primary == restored):
+  users=1, candidate_profiles=1, documents=1, profile_claims=8,
+  job_descriptions=1, job_applications=1
+restored document key:    7d/eff08f951b3c4747a1b93dfbdd95300a.docx
+restored file exists:     True (1710 bytes)
+```
+
+The restored database and extracted storage were mounted into a one-off API
+container and verified end-to-end:
+
+```text
+restore_login= 200
+restore_profile_name_set= True skills= 3 experiences= 1
+restore_documents= 1 status= processed
+restore_jobs= 1 restore_applications= 1
+```
+
+**Rollback drill:** built the previous known-good image from commit `46b7c4a`
+(`careerpilot-ai:phase4-prev`), stopped the Phase 5 API/worker, started the
+previous image against the same database and storage volume:
+
+```text
+rollback_health=ok phase=phase-4-product-workflow ready=ready
+account_export_endpoint=False   # expected on previous version
+```
+
+Then rolled forward to `careerpilot-ai:phase5-local` and verified data was intact:
+
+```text
+rollforward_health=ok phase=phase-4-product-workflow ready=ready
+account_export_endpoint=True
+login_after_rollforward= 200
+profile_name_set= True
+account_export_status= 200 export_schema= careerpilot-account-export-v1
 ```
 
 ## Phase 5 exit criteria mapping
 
 | Criterion | Status | Evidence / gap |
 |---|---|---|
-| Security checklist cleared or residual risks explicitly accepted | Partial | Implemented controls verified; residual risks listed in `docs/phase-5/security-checklist.md` require owner acceptance (CSRF token, HTTPS/Secure defaults, password recovery, malware scanning, encryption-at-rest, rate limit fail-open, staging drills). |
-| Restore/delete drills pass; no CV text in logs | Partial | Delete/purge drills verified by automated integration tests on disposable stack; backup/restore steps provided in runbook, external target drill pending. Log/audit scrubbing checks remain green in test suite. |
-| OCR job worst-case terminates within limits | Verified by existing Phase 2 worker timeout/retry/stale tests + synthetic 50-page performance check; full OCR worst-case timing in target deployment should be measured before launch. |
-| Staging deployment and rollback verified | Open | Runbook and Compose commands provided; no external staging environment available in this workspace. |
+| Security checklist cleared or residual risks explicitly accepted | Partial | Implemented controls verified; residual risks listed in `docs/phase-5/security-checklist.md` require owner acceptance (CSRF token, HTTPS/Secure defaults, password recovery, malware scanning, encryption-at-rest, rate limit fail-open, external production controls). |
+| Restore/delete drills pass; no CV text in logs | Verified locally | Automated delete/purge tests pass; local backup restored into fresh DB and verified via API; synthetic CV marker absent from container logs. Off-host/production drill still requires target infrastructure. |
+| OCR job worst-case terminates within limits | Verified locally (bounded) | Phase 2 worker timeout/retry/stale tests pass; synthetic 50-page PDF processed in 279 ms in container. Scanned OCR worst-case timing on production hardware should be measured before launch. |
+| Staging deployment and rollback verified | Verified locally | Local Compose staging healthy, rollback to `46b7c4a` image and roll-forward with DB/storage preservation verified. External production/staging deployment remains an environment-specific sign-off. |
 
 ## Remaining open items before production launch
 
