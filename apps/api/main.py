@@ -49,6 +49,15 @@ from persistence.repository import (
     get_owned_document,
     list_owned_documents,
 )
+from persistence.jobs import (
+    create_job as create_job_record,
+    delete_job_record,
+    get_owned_job,
+    job_detail,
+    job_summary,
+    list_owned_jobs,
+    refresh_job,
+)
 from persistence.review import (
     ClaimReviewError,
     accept_claim,
@@ -98,6 +107,12 @@ class ManualClaimRequest(BaseModel):
     raw_value: str | None = Field(default=None, max_length=4000)
 
 
+class JobDescriptionRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    company: str | None = Field(default=None, max_length=200)
+    text: str = Field(min_length=1, max_length=100_000)
+
+
 def _user_public(user: User) -> dict:
     return {
         "id": str(user.id),
@@ -121,7 +136,7 @@ def _set_session_cookie(response: Response, token: str, settings: Settings) -> N
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     runtime_settings = settings or Settings.from_env()
-    app = FastAPI(title="CareerPilot API", version="0.3.0")
+    app = FastAPI(title="CareerPilot API", version="0.4.0")
     engine = make_engine(runtime_settings.database_url)
     session_factory = make_session_factory(engine)
     app.state.settings = runtime_settings
@@ -168,7 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "status": "ok",
             "service": "api",
             "pipeline_version": PIPELINE_VERSION,
-            "phase": "phase-3-review",
+            "phase": "phase-4-product-workflow",
         }
 
     @app.get("/ready")
@@ -545,6 +560,89 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db: Session = Depends(get_db),
     ) -> dict:
         return profile_dict(db, user_id=user.id)
+
+    @app.get("/api/v1/profile/export")
+    def export_profile(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> JSONResponse:
+        data = profile_dict(db, user_id=user.id)
+        payload = {
+            "schema_version": "careerpilot-profile-v1",
+            "exported_at": utcnow().isoformat(),
+            **data,
+        }
+        return JSONResponse(
+            payload,
+            headers={
+                "Content-Disposition": 'attachment; filename="careerpilot-reviewed-profile.json"'
+            },
+        )
+
+    @app.post("/api/v1/jobs", status_code=201)
+    def create_job(
+        payload: JobDescriptionRequest,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> JSONResponse:
+        try:
+            job = create_job_record(
+                db,
+                user_id=user.id,
+                title=payload.title,
+                company=payload.company,
+                raw_text=payload.text,
+            )
+            db.commit()
+        except ValueError as exc:
+            db.rollback()
+            raise api_error(422, "INVALID_JOB_DESCRIPTION", str(exc)) from exc
+        return JSONResponse({"job": job_detail(job)}, status_code=201)
+
+    @app.get("/api/v1/jobs")
+    def list_jobs(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        jobs = list_owned_jobs(db, user_id=user.id)
+        return {"jobs": [job_summary(job) for job in jobs]}
+
+    @app.get("/api/v1/jobs/{job_id}")
+    def get_job(
+        job_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        job = get_owned_job(db, user_id=user.id, job_id=job_id)
+        if job is None:
+            raise api_error(404, "JOB_NOT_FOUND", "Job description not found")
+        return {"job": job_detail(job)}
+
+    @app.post("/api/v1/jobs/{job_id}/analyze")
+    def reanalyze_job(
+        job_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        job = get_owned_job(db, user_id=user.id, job_id=job_id, for_update=True)
+        if job is None:
+            raise api_error(404, "JOB_NOT_FOUND", "Job description not found")
+        refresh_job(db, job, user_id=user.id)
+        db.commit()
+        return {"job": job_detail(job)}
+
+    @app.delete("/api/v1/jobs/{job_id}")
+    def delete_job(
+        job_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        job = get_owned_job(db, user_id=user.id, job_id=job_id, for_update=True)
+        if job is None:
+            raise api_error(404, "JOB_NOT_FOUND", "Job description not found")
+        delete_job_record(db, job, user_id=user.id)
+        db.commit()
+        return {"status": "deleted", "job_id": str(job_id)}
 
     @app.post("/api/v1/profile/claims", status_code=201)
     def add_manual_profile_claim(

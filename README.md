@@ -1,6 +1,6 @@
 # CareerPilot AI
 
-Phase 0 audit (completed and approved) is in `docs/audit/`. Phase 1 adds the repository foundation and an evidence-bearing OCR adapter around a pinned snapshot of the Lumera OCR code. Phase 2 adds secure document ingestion: PostgreSQL schema/migrations, local auth/sessions, private local object storage, upload/progress API with a minimal progress UI, Redis wakeup queue + isolated worker lifecycle, structured page/block evidence persistence, audit events, ownership checks, and hard-delete flow. Phase 3 adds deterministic CV extraction and human review: evidence-linked proposed claims, accept/edit/reject/reset workflow, manual profile entries, canonical reviewed profile tables with claim provenance, and a review UI.
+Phase 0 audit (completed and approved) is in `docs/audit/`. Phase 1 adds the repository foundation and an evidence-bearing OCR adapter around a pinned snapshot of the Lumera OCR code. Phase 2 adds secure document ingestion: PostgreSQL schema/migrations, local auth/sessions, private local object storage, upload/progress API with a minimal progress UI, Redis wakeup queue + isolated worker lifecycle, structured page/block evidence persistence, audit events, ownership checks, and hard-delete flow. Phase 3 adds deterministic CV extraction and human review: evidence-linked proposed claims, accept/edit/reject/reset workflow, manual profile entries, canonical reviewed profile tables with claim provenance, and a review UI. Phase 4 adds reviewed-profile JSON export and deterministic job-description matching with evidence citations and gap reporting, plus a minimal matching UI.
 
 ## Layout
 
@@ -11,6 +11,7 @@ packages/ocr_adapter/     DocumentProcessor contract + PDF/DOCX/image/text adapt
 packages/persistence/     SQLAlchemy models, auth/sessions, repository, review workflow, config
 packages/ingestion/       upload validation, local storage, Redis queue, job lifecycle, runner
 packages/extraction/      deterministic CV rules extractor, date parser, claim value validation
+packages/matching/        deterministic job-description matching against reviewed profile evidence
 migrations/               Alembic schema migrations
 vendor/lumera/            unchanged Lumera source/tests snapshot + SHA-256 manifest
 infra/                    Docker image and Compose stack (API, worker, Postgres, Redis)
@@ -18,6 +19,7 @@ docs/adr/                 architecture decisions
 docs/phase-1/             Phase 1 acceptance evidence
 docs/phase-2/             Phase 2 acceptance evidence
 docs/phase-3/             Phase 3 acceptance evidence
+docs/phase-4/             Phase 4 scope and acceptance evidence
 tests/                    synthetic unit/adapter/integration tests (no real CV/PII in Git)
 ```
 
@@ -35,7 +37,7 @@ Integration tests require disposable PostgreSQL (database `careerpilot_test`) an
 $env:CAREERPILOT_TEST_DATABASE_URL = "postgresql+psycopg://careerpilot:careerpilot_dev_only@localhost:5432/careerpilot_test"
 $env:CAREERPILOT_TEST_REDIS_URL = "redis://localhost:6379/0"
 alembic upgrade head
-python -m pytest -q tests/test_phase2_integration.py tests/test_phase3_integration.py
+python -m pytest -q tests/test_phase2_integration.py tests/test_phase3_integration.py tests/test_phase4_integration.py
 ```
 
 Real Tesseract smoke test is gated by environment variable and runs in the target container/CI:
@@ -60,8 +62,17 @@ docker compose -f infra/docker-compose.yml up -d --build
 #   GET  /api/v1/claims?status=pending  (review queue; filters: status/section/document_id)
 #   POST /api/v1/claims/{id}/{accept,edit,reject,reset}
 #   GET  /api/v1/profile                (reviewed canonical profile only)
+#   GET  /api/v1/profile/export         (download reviewed canonical JSON)
 #   POST /api/v1/profile/claims         (explicit manual entry)
+#   POST /api/v1/jobs                   (paste JD -> deterministic evidence-cited analysis)
+#   GET  /api/v1/jobs, GET /api/v1/jobs/{id}, POST /api/v1/jobs/{id}/analyze, DELETE /api/v1/jobs/{id}
 ```
+
+Phase 4 job matching compares a pasted job description against only the reviewed
+canonical profile and returns cited matched terms plus gaps. It is deterministic
+term matching over an English/Persian skill lexicon and requirement tokens, not a
+semantic fit score; see `docs/adr/0004-phase-4-job-matching.md` and
+`docs/phase-4/scope.md`.
 
 Container tests:
 

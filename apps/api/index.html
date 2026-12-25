@@ -147,6 +147,27 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     <div id="profile-summary"></div>
     <h3>Canonical JSON</h3>
     <textarea id="profile-json" readonly spellcheck="false" style="min-height:220px"></textarea>
+    <div class="row" style="margin-top:.5rem">
+      <button id="export-profile" type="button" class="primary">Download reviewed JSON</button>
+    </div>
+  </section>
+
+  <section id="jobs-section">
+    <h2>Job description matching</h2>
+    <p class="hint">Paste a job description to compare its terms against only your reviewed canonical profile. Every match cites the reviewed profile claim; pending/rejected claims are never used.</p>
+    <form id="job-form">
+      <div class="row">
+        <input id="job-title" type="text" maxlength="200" placeholder="Job title (optional)">
+        <input id="job-company" type="text" maxlength="200" placeholder="Company (optional)">
+        <button type="submit" class="primary">Save &amp; analyze</button>
+      </div>
+      <label class="hint" for="job-text">Job description text</label>
+      <textarea id="job-text" spellcheck="false" required placeholder="Paste the job description here..."></textarea>
+      <p id="job-msg" class="msg"></p>
+    </form>
+    <div id="job-result"></div>
+    <h3>Saved job descriptions</h3>
+    <div id="jobs-list"></div>
   </section>
 </div>
 
@@ -157,6 +178,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
   const who = $('who'), authSection = $('auth-section'), workspace = $('workspace');
   const authMsg = $('auth-msg'), uploadMsg = $('upload-msg'), manualMsg = $('manual-msg');
   const docsBody = $('docs-body'), claimsList = $('claims-list'), profileSummary = $('profile-summary');
+  const jobsList = $('jobs-list'), jobResult = $('job-result'), jobMsg = $('job-msg');
   let authMode = 'login';
 
   const manualSkeletons = {
@@ -450,6 +472,112 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     }
   }
 
+  function renderJobAnalysis(job){
+    jobResult.replaceChildren();
+    if (!job) return;
+    const analysis = job.analysis || {};
+    jobResult.appendChild(el('h3', {text: 'Analysis: ' + (job.title || 'Untitled role') + (job.company ? ' — ' + job.company : '')}));
+    jobResult.appendChild(el('p', {className: 'hint', text: analysis.summary || ''}));
+    jobResult.appendChild(el('p', {className: 'hint', text: 'Matched ' + (analysis.matched_count || 0)
+      + ' · Gaps ' + (analysis.gap_count || 0) + ' · Coverage ' + (analysis.coverage_percent || 0) + '%'
+      + ' · Profile pending claims at analysis time: ' + (analysis.pending_claims || 0)}));
+
+    const matchedWrap = el('div', {className: 'panel', style: 'margin-bottom:.5rem'}, [el('h3', {text: 'Matched reviewed evidence'})]);
+    const matched = analysis.matched || [];
+    if (!matched.length) matchedWrap.appendChild(el('p', {className: 'hint', text: 'No matched terms.'}));
+    for (const item of matched) {
+      const block = el('div', {className: 'claim'});
+      block.appendChild(el('strong', {text: item.label || item.term}));
+      for (const source of item.sources || []) {
+        block.appendChild(el('div', {className: 'hint', text: (source.field_path || '') + (source.claim_id ? ' · claim ' + String(source.claim_id).slice(0, 8) : '')}));
+        block.appendChild(el('div', {className: 'evidence', text: source.snippet || ''}));
+      }
+      matchedWrap.appendChild(block);
+    }
+    jobResult.appendChild(matchedWrap);
+
+    const gapsWrap = el('div', {className: 'panel'}, [el('h3', {text: 'Gaps (no reviewed evidence yet)'})]);
+    const gaps = analysis.gaps || [];
+    if (!gaps.length) gapsWrap.appendChild(el('p', {className: 'hint', text: 'No gaps identified.'}));
+    else {
+      const list = el('ul');
+      for (const gap of gaps) list.appendChild(el('li', {text: gap.label || gap.term}));
+      gapsWrap.appendChild(list);
+    }
+    jobResult.appendChild(gapsWrap);
+    const actions = el('div', {className: 'row', style: 'margin-top:.5rem'}, [
+      actionButton('Re-analyze with current profile', '', async () => {
+        try {
+          const data = await api('/api/v1/jobs/' + job.id + '/analyze', {method: 'POST'});
+          renderJobAnalysis(data.job);
+          await refreshJobs();
+        } catch (error) { alert(error.message); }
+      })
+    ]);
+    jobResult.appendChild(actions);
+  }
+
+  async function refreshJobs(){
+    try {
+      const data = await api('/api/v1/jobs');
+      jobsList.replaceChildren();
+      if (!data.jobs.length) {
+        jobsList.appendChild(el('p', {className: 'hint', text: 'No job descriptions saved yet.'}));
+        return;
+      }
+      for (const job of data.jobs) {
+        const row = el('div', {className: 'panel', style: 'margin-bottom:.5rem'}, [
+          el('div', {className: 'row'}, [
+            el('strong', {text: job.title || 'Untitled role'}),
+            job.company ? el('span', {className: 'hint', text: job.company}) : null,
+            el('span', {className: 'badge', text: 'matched ' + (job.matched_count || 0) + ' / gaps ' + (job.gap_count || 0) + ' / ' + (job.coverage_percent || 0) + '%'})
+          ])
+        ]);
+        const actions = el('div', {className: 'row', style: 'margin-top:.35rem'});
+        actions.appendChild(actionButton('View analysis', '', async () => {
+          try { const detail = await api('/api/v1/jobs/' + job.id); renderJobAnalysis(detail.job); }
+          catch (error) { alert(error.message); }
+        }));
+        actions.appendChild(actionButton('Delete', 'danger', async () => {
+          if (!confirm('Delete this job description?')) return;
+          try { await api('/api/v1/jobs/' + job.id, {method: 'DELETE'}); await refreshJobs(); }
+          catch (error) { alert(error.message); }
+        }));
+        row.appendChild(actions);
+        jobsList.appendChild(row);
+      }
+    } catch (error) {
+      if (error.status === 401) return;
+      jobsList.replaceChildren(el('p', {className: 'msg error', text: error.message}));
+    }
+  }
+
+  $('job-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    jobMsg.className = 'msg';
+    const text = $('job-text').value.trim();
+    if (!text) { jobMsg.className = 'msg error'; jobMsg.textContent = 'Paste a job description first.'; return; }
+    jobMsg.textContent = 'Analyzing...';
+    try {
+      const data = await api('/api/v1/jobs', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title: $('job-title').value || null, company: $('job-company').value || null, text: text})
+      });
+      $('job-form').reset();
+      jobMsg.textContent = 'Saved and analyzed against your current reviewed profile.';
+      renderJobAnalysis(data.job);
+      await refreshJobs();
+    } catch (error) {
+      jobMsg.className = 'msg error';
+      jobMsg.textContent = error.message;
+    }
+  });
+
+  $('export-profile').addEventListener('click', () => {
+    window.location.href = '/api/v1/profile/export';
+  });
+
   $('filter-status').addEventListener('change', refreshQueue);
   $('filter-section').addEventListener('change', refreshQueue);
   $('refresh-queue').addEventListener('click', () => { refreshQueue(); refreshProfile(); });
@@ -492,7 +620,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     who.textContent = 'Signed in as ' + ((me.user && (me.user.display_name || me.user.email)) || 'user');
     authSection.hidden = true; workspace.hidden = false;
     await refreshDocs();
-    await Promise.all([refreshQueue(), refreshProfile()]);
+    await Promise.all([refreshQueue(), refreshProfile(), refreshJobs()]);
   }
 
   refreshAll();

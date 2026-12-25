@@ -478,6 +478,26 @@ class Link(_EntryClaimMixin, Base):
     )
 
 
+class JobDescription(Base):
+    __tablename__ = "job_descriptions"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("candidate_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    company: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("char_length(raw_text) > 0", name="ck_job_descriptions_text_nonempty"),
+        Index("ix_job_descriptions_profile_created", "profile_id", "created_at"),
+    )
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
 
