@@ -86,12 +86,11 @@ def test_corrupt_image_is_refused(tmp_path: Path) -> None:
 def test_unsupported_missing_and_empty_files(tmp_path: Path) -> None:
     processor = DefaultDocumentProcessor()
 
-    unsupported = tmp_path / "notes.txt"
+    unsupported = tmp_path / "notes.rtf"
     unsupported.write_text("plain text", encoding="utf-8")
     result = processor.process(unsupported, DocumentType.OTHER)
     assert result.status == ResultStatus.REFUSED
     assert result.error_code == ErrorCodes.UNSUPPORTED_FORMAT
-    assert result.mime_type == "text/plain"
     assert result.source_sha256 == hashlib.sha256(unsupported.read_bytes()).hexdigest()
     assert result.document_type == DocumentType.OTHER
 

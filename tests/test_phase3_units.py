@@ -81,6 +81,17 @@ def test_date_range_parser_preserves_raw_precision_and_never_fabricates_days() -
     assert (iso_month.start_year, iso_month.start_month) == (2020, 3)
     assert (iso_month.end_year, iso_month.end_month) == (2022, 5)
 
+    dotted = find_date_range("2020.03 - 2022.05")
+    assert dotted is not None
+    assert (dotted.start_year, dotted.start_month) == (2020, 3)
+    assert (dotted.end_year, dotted.end_month) == (2022, 5)
+
+    persian = find_date_range("ژانویه ۲۰۲۰ - تا کنون")
+    assert persian is not None
+    assert (persian.start_year, persian.start_month) == (2020, 1)
+    assert persian.is_current is True
+    assert persian.date_precision == "month"
+
     inverted = find_date_range("2024 - 2020")
     assert inverted is not None
     assert inverted.raw_start == "2024" and inverted.raw_end == "2020"
@@ -320,6 +331,118 @@ def test_extractor_handles_uppercase_and_plural_headings() -> None:
     assert len(certification) == 1
     assert certification[0].normalized_value["name"] == "Example Certificate"
     assert certification[0].normalized_value["issued_year"] == 2023
+
+
+def test_extractor_handles_heading_variants_persian_and_unheaded_cv() -> None:
+    variant_blocks = [
+        _block("v0", "RESUME\nJane Example\njane@example.test", index=0),
+        _block("v1", "2) PROFESSIONAL EXPERIENCE", kind="heading", index=1),
+        _block("v2", "Software Engineer | Example Co | 2020.03 - 2022.05", index=2),
+        _block(
+            "v3",
+            "تحصیلات",
+            kind="heading",
+            index=3,
+        ),
+        _block("v4", "کارشناسی | دانشگاه نمونه | ۲۰۱۶ - ۲۰۲۰", index=4),
+        _block("v5", "مهارت‌ها", kind="heading", index=5),
+        _block("v6", "پایتون، SQL، Docker", index=6),
+    ]
+    variant = extract_cv_claims(variant_blocks)
+    assert "experience" in variant.sections_found
+    assert "education" in variant.sections_found
+    assert "skills" in variant.sections_found
+    by_path: dict[str, list] = {}
+    for claim in variant.claims:
+        by_path.setdefault(claim.field_path, []).append(claim)
+    assert by_path["contact.full_name"][0].normalized_value == {"value": "Jane Example"}
+    experience = by_path["experience.entry"][0].normalized_value
+    assert experience["company"] == "Example Co"
+    assert (experience["start_year"], experience["start_month"]) == (2020, 3)
+    assert (experience["end_year"], experience["end_month"]) == (2022, 5)
+    education = by_path["education.entry"][0].normalized_value
+    assert education["institution"] == "کارشناسی" or education["degree"] == "کارشناسی"
+    skills = {claim.normalized_value["name"] for claim in by_path["skill.entry"]}
+    assert skills == {"پایتون", "SQL", "Docker"}
+
+    persian_blocks = [
+        _block(
+            "p0",
+            "علی رضایی\nمهندس نرم‌افزار\nali@example.test | +98 912 123 4567",
+            index=0,
+        ),
+        _block("p1", "سوابق کاری", kind="heading", index=1),
+        _block("p2", "مهندس نرم‌افزار | شرکت نمونه\nژانویه ۲۰۲۰ - تا کنون\nتوسعه سامانه", index=2),
+    ]
+    persian = extract_cv_claims(persian_blocks)
+    assert "experience" in persian.sections_found
+    persian_experience = [
+        claim for claim in persian.claims if claim.field_path == "experience.entry"
+    ]
+    assert len(persian_experience) == 1
+    assert persian_experience[0].normalized_value["start_year"] == 2020
+    assert persian_experience[0].normalized_value["start_month"] == 1
+    assert persian_experience[0].normalized_value["is_current"] is True
+
+    unheaded = extract_cv_claims(
+        [
+            _block(
+                "u0",
+                "Jane Example\njane@example.test\nSoftware Engineer\n"
+                "Example Co | 2020 - 2022\nBuilt systems.\n"
+                "Example University\n2016 - 2020",
+                index=0,
+            )
+        ]
+    )
+    assert "no_section_headings_detected" in unheaded.warnings
+    unheaded_paths = {claim.field_path for claim in unheaded.claims}
+    assert "experience.entry" in unheaded_paths
+    assert "education.entry" in unheaded_paths
+    assert any(
+        claim.normalized_value.get("company") == "Example Co"
+        for claim in unheaded.claims
+        if claim.field_path == "experience.entry"
+    )
+
+
+def test_text_resume_file_is_processed_and_extracted(tmp_path) -> None:
+    from ocr_adapter import DefaultDocumentProcessor, DocumentType, ResultStatus
+
+    path = tmp_path / "resume.txt"
+    path.write_text(
+        "Jane Example\n"
+        "Software Engineer\n"
+        "jane@example.test | +1 555 010 1234\n"
+        "EXPERIENCE\n"
+        "Software Engineer | Example Co | 2020 - 2022\n"
+        "Built systems.\n"
+        "SKILLS\n"
+        "Python, SQL\n",
+        encoding="utf-8",
+    )
+    result = DefaultDocumentProcessor().process(path, DocumentType.CV)
+    assert result.status == ResultStatus.PROCESSED
+    assert result.engine == "native"
+    assert result.pages and result.pages[0].text_origin == "native"
+    assert result.pages[0].blocks[0].source == "text_layer"
+
+    blocks = [
+        EvidenceBlock(
+            id=f"p{page.number}-b{block.span.block_index}",
+            page_number=page.number,
+            block_index=block.span.block_index,
+            kind=block.kind,
+            source=block.source,
+            text=block.text,
+            confidence=block.confidence,
+        )
+        for page in result.pages
+        for block in page.blocks
+    ]
+    extraction = extract_cv_claims(blocks)
+    paths = {claim.field_path for claim in extraction.claims}
+    assert {"contact.full_name", "experience.entry", "skill.entry"} <= paths
 
 
 def test_extractor_no_text_and_invalid_structure_is_safe() -> None:

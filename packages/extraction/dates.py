@@ -34,30 +34,47 @@ _MONTHS = {
     "november": 11,
     "dec": 12,
     "december": 12,
+    "ژانویه": 1,
+    "فوریه": 2,
+    "مارس": 3,
+    "آوریل": 4,
+    "مه": 5,
+    "ژوئن": 6,
+    "ژوئیه": 7,
+    "اوت": 8,
+    "سپتامبر": 9,
+    "اکتبر": 10,
+    "نوامبر": 11,
+    "دسامبر": 12,
 }
+
+_DIGIT_TRANSLATION = str.maketrans(
+    "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
+)
 
 _MONTH_PATTERN = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"ژانویه|فوریه|مارس|آوریل|مه|ژوئن|ژوئیه|اوت|سپتامبر|اکتبر|نوامبر|دسامبر)\.?"
 )
 # Month/year forms are listed before a bare year so the more precise token wins.
 _DATE_TOKEN = (
     rf"(?:{_MONTH_PATTERN}\s*,?\s*\d{{4}}"
-    r"|\d{4}\s*[-/]\s*(?:0?[1-9]|1[0-2])(?!\d)"
-    r"|(?:0?[1-9]|1[0-2])/\d{4}"
+    r"|\d{4}\s*[./-]\s*(?:0?[1-9]|1[0-2])(?!\d)"
+    r"|(?:0?[1-9]|1[0-2])[./]\d{4}"
     r"|\d{4})"
 )
-_PRESENT_PATTERN = r"(?:present|current|now|ongoing)"
+_PRESENT_PATTERN = r"(?:present|current|now|ongoing|تا\s*کنون|اکنون|کنون|فعلی)"
 _RANGE_RE = re.compile(
-    rf"(?<![\w])(?P<start>{_DATE_TOKEN})(?![\w])\s*(?:[-–—]|to)\s*"
+    rf"(?<![\w])(?P<start>{_DATE_TOKEN})(?![\w])\s*(?:[-–—]|to|تا)\s*"
     rf"(?P<end>{_PRESENT_PATTERN}|{_DATE_TOKEN})(?![\w])",
     re.IGNORECASE,
 )
 _MONTH_YEAR_RE = re.compile(
     rf"^(?P<month>{_MONTH_PATTERN})\s*,?\s*(?P<year>\d{{4}})$", re.IGNORECASE
 )
-_YEAR_MONTH_RE = re.compile(r"^(?P<year>\d{4})\s*[-/]\s*(?P<month>0?[1-9]|1[0-2])$")
-_MONTH_SLASH_YEAR_RE = re.compile(r"^(?P<month>0?[1-9]|1[0-2])/(?P<year>\d{4})$")
+_YEAR_MONTH_RE = re.compile(r"^(?P<year>\d{4})\s*[./-]\s*(?P<month>0?[1-9]|1[0-2])$")
+_MONTH_SLASH_YEAR_RE = re.compile(r"^(?P<month>0?[1-9]|1[0-2])[./](?P<year>\d{4})$")
 _YEAR_RE = re.compile(r"^(?P<year>\d{4})$")
 _PRESENT_RE = re.compile(rf"^{_PRESENT_PATTERN}$", re.IGNORECASE)
 _SINGLE_DATE_RE = re.compile(
@@ -103,8 +120,12 @@ class SingleDateMatch:
     warnings: tuple[str, ...]
 
 
+def _normalize_date_text(text: str) -> str:
+    return (text or "").translate(_DIGIT_TRANSLATION).replace("\u00a0", " ")
+
+
 def parse_date_token(raw: str) -> ParsedDate | None:
-    token = raw.strip()
+    token = _normalize_date_text(raw).strip()
     month_year = _MONTH_YEAR_RE.match(token)
     if month_year:
         month = _MONTHS.get(month_year.group("month").rstrip(".").lower())
@@ -161,6 +182,7 @@ def _warn_dates(start: ParsedDate | None, end: ParsedDate | None) -> list[str]:
 
 
 def find_date_range(text: str) -> DateRangeMatch | None:
+    text = _normalize_date_text(text)
     match = _RANGE_RE.search(text)
     if match is None:
         return None
@@ -196,6 +218,7 @@ def find_date_range(text: str) -> DateRangeMatch | None:
 def find_single_date(text: str) -> SingleDateMatch | None:
     """Find a single month/year or year token (for certifications)."""
 
+    text = _normalize_date_text(text)
     for match in _SINGLE_DATE_RE.finditer(text):
         raw = match.group("token").strip()
         parsed = parse_date_token(raw)

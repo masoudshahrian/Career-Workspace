@@ -7,7 +7,7 @@ Phase 0 audit (completed and approved) is in `docs/audit/`. Phase 1 adds the rep
 ```text
 apps/api/                 FastAPI auth, upload/progress/delete, claim review/profile endpoints + minimal UI
 apps/worker/              queue/DB worker entrypoint with isolated OCR child jobs
-packages/ocr_adapter/     DocumentProcessor contract + PDF/DOCX/image adapters
+packages/ocr_adapter/     DocumentProcessor contract + PDF/DOCX/image/text adapters
 packages/persistence/     SQLAlchemy models, auth/sessions, repository, review workflow, config
 packages/ingestion/       upload validation, local storage, Redis queue, job lifecycle, runner
 packages/extraction/      deterministic CV rules extractor, date parser, claim value validation
@@ -74,11 +74,11 @@ docker run --rm -w /app/vendor/lumera/shallows-ingest careerpilot-ai:phase3 pyth
 
 ## Scope and privacy
 
-- Supported inputs: born-digital and scanned PDF, native DOCX (paragraphs/tables), and images (JPG/PNG/TIFF/BMP/WebP). Image-only DOCX is refused explicitly.
+- Supported inputs: born-digital and scanned PDF, native DOCX (paragraphs/tables), plain text `.txt` (UTF-8/UTF-16/Windows-1256), and images (JPG/PNG/TIFF/BMP/WebP). Image-only DOCX is refused explicitly.
 - Unsupported/corrupt/encrypted/empty files return a stable refusal/error code; nothing is guessed.
 - OCR output is never auto-verified. `processed` means readable content with page/block evidence, not accuracy.
 - Phase 2 temporary defaults (local auth, local private storage, hard delete, Redis hint queue) are documented in `docs/adr/0002-phase-2-ingestion-defaults.md`; they are not final product/privacy decisions.
-- Phase 3 uses deterministic rules extraction only (`docs/adr/0003-phase-3-review-workflow.md`); extracted values are `pending` until a human accepts/edits them, and pending/rejected claims never appear as confirmed profile data.
+- Phase 3 uses deterministic rules extraction only (`docs/adr/0003-phase-3-review-workflow.md`); extracted values are `pending` until a human accepts/edits them, and pending/rejected claims never appear as confirmed profile data. The extractor tolerates varied/uppercase/numbered headings, English and Persian CV headings/months/digits, dotted/numeric date formats, and unheaded date-anchored entries.
 - The real candidate CV lives only in the sibling private folder outside Git; never commit CVs, contact details, or Lumera data.
 - Phase 3 does not include job matching, cover letters, or LLM calls (Phases 4–6).
 - Licence note: see `docs/adr/0001-vendor-lumera-snapshot.md`; public redistribution of the vendored snapshot awaits owner confirmation.

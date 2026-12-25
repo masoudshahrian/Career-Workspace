@@ -17,6 +17,7 @@ ALLOWED_EXTENSIONS: dict[str, str] = {
     ".tiff": "image/tiff",
     ".bmp": "image/bmp",
     ".webp": "image/webp",
+    ".txt": "text/plain",
 }
 DOCUMENT_TYPES = frozenset({"cv", "cover_letter", "other"})
 _GENERIC_UPLOAD_TYPES = frozenset({"", "application/octet-stream"})
@@ -100,6 +101,8 @@ def validate_content(path: Path, extension: str) -> None:
     if extension == ".docx":
         if not head.startswith(b"PK\x03\x04") or not _looks_like_docx(path):
             raise UploadValidationError(415, "FORMAT_MISMATCH", "File content is not a DOCX")
+        return
+    if extension == ".txt":
         return
     signatures = {
         ".jpg": head.startswith(b"\xff\xd8\xff"),

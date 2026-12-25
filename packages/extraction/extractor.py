@@ -8,6 +8,7 @@ carries warnings when dates or structure are ambiguous.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
@@ -20,9 +21,12 @@ from .schema import (
     validate_claim_value,
 )
 
-EXTRACTOR_VERSION = "careerpilot-cv-rules-v1"
+EXTRACTOR_VERSION = "careerpilot-cv-rules-v2"
 EXTRACTOR_METHOD = "deterministic_rule"
 MAX_CLAIMS = 400
+_DIGIT_TRANSLATION = str.maketrans(
+    "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
+)
 
 _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
     "summary": (
@@ -35,6 +39,14 @@ _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
         "career summary",
         "career profile",
         "objective",
+        "career objective",
+        "overview",
+        "خلاصه",
+        "خلاصه پروفایل",
+        "درباره من",
+        "معرفی",
+        "هدف شغلی",
+        "پروفایل",
     ),
     "experience": (
         "experience",
@@ -44,13 +56,27 @@ _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
         "employment",
         "employment history",
         "work history",
+        "career history",
         "relevant experience",
+        "professional background",
+        "تجربه کاری",
+        "سوابق کاری",
+        "سابقه کاری",
+        "تجربیات",
+        "تجربیات کاری",
+        "سابقه اشتغال",
     ),
     "education": (
         "education",
         "academic background",
+        "academic history",
         "academics",
         "education & training",
+        "educational background",
+        "تحصیلات",
+        "سوابق تحصیلی",
+        "تحصیلات و آموزش",
+        "آموزش",
     ),
     "skills": (
         "skills",
@@ -61,6 +87,16 @@ _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
         "skills & tools",
         "skills and tools",
         "tools & technologies",
+        "competencies",
+        "core competencies",
+        "areas of expertise",
+        "expertise",
+        "مهارت‌ها",
+        "مهارت ها",
+        "مهارتها",
+        "مهارت‌های فنی",
+        "توانمندی‌ها",
+        "تخصص‌ها",
     ),
     "projects": (
         "projects",
@@ -68,6 +104,12 @@ _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
         "selected projects",
         "academic projects",
         "side projects",
+        "key projects",
+        "portfolio",
+        "پروژه‌ها",
+        "پروژه ها",
+        "پروژه‌های منتخب",
+        "نمونه پروژه‌ها",
     ),
     "certifications": (
         "certification",
@@ -77,14 +119,51 @@ _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
         "certificates & certifications",
         "licenses & certifications",
         "licenses and certifications",
+        "licenses",
+        "گواهینامه‌ها",
+        "گواهینامه ها",
+        "گواهی‌ها",
+        "مدارک",
     ),
-    "links": ("links", "profiles", "websites", "online profiles"),
+    "links": (
+        "links",
+        "profiles",
+        "websites",
+        "online profiles",
+        "social links",
+        "لینک‌ها",
+        "پیوندها",
+        "شبکه‌های اجتماعی",
+    ),
 }
+
+
+def _normalize_line(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text or "")
+    normalized = normalized.translate(_DIGIT_TRANSLATION)
+    normalized = normalized.replace("\u00a0", " ").replace("،", ",").replace("؛", ";")
+    return normalized.strip()
+
+
+def _heading_key(text: str) -> str:
+    cleaned = _normalize_line(text).lstrip("#").strip()
+    cleaned = re.sub(r"^[\s•●▪◦*\-–—]+", "", cleaned)
+    cleaned = re.sub(r"^\d+\s*[.)]\s*", "", cleaned)
+    cleaned = re.sub(r"^[^\w\u0600-\u06FF]+", "", cleaned)
+    cleaned = cleaned.replace("\u200c", " ").replace("\u200f", " ")
+    cleaned = re.sub(r"\([^)]*\)", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip(" :.-–—|,").lower()
+
+
 _ALIAS_TO_SECTION = {
-    alias: section
+    _heading_key(alias): section
     for section, aliases in _SECTION_ALIASES.items()
     for alias in aliases
 }
+_SORTED_ALIASES = tuple(
+    sorted(_ALIAS_TO_SECTION.items(), key=lambda item: len(item[0]), reverse=True)
+)
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(
@@ -97,29 +176,61 @@ _TITLE_RE = re.compile(
     r"\b(engineer|developer|programmer|manager|analyst|scientist|designer|consultant|"
     r"specialist|architect|lead|director|coordinator|assistant|officer|founder|"
     r"researcher|teacher|lecturer|intern|associate|administrator|technician|"
-    r"strategist|marketer|accountant|writer|editor|professor|head|vp|president|owner)\b",
+    r"strategist|marketer|accountant|writer|editor|professor|head|vp|president|owner)\b"
+    r"|(?:مهندس|توسعه‌دهنده|برنامه‌نویس|مدیر|تحلیلگر|دانشمند|طراح|مشاور|متخصص|"
+    r"کارشناس|پژوهشگر|دانشجو|کارآموز|استاد|معلم|همکار|رئیس|مؤسس|موسس)",
     re.IGNORECASE,
 )
 _COMPANY_RE = re.compile(
     r"\b(inc|inc\.|ltd|ltd\.|llc|corp|corp\.|corporation|company|co\.?|group|"
     r"technologies|technology|labs?|systems|solutions|studio|bank|university|"
-    r"hospital|agency|consulting|services|foundation|institute)\b",
+    r"hospital|agency|consulting|services|foundation|institute)\b"
+    r"|(?:شرکت|سازمان|گروه|موسسه|مؤسسه|آزمایشگاه|استودیو|آژانس|دانشگاه)",
     re.IGNORECASE,
 )
 _DEGREE_RE = re.compile(
     r"\b(b\.?sc|m\.?sc|b\.?a|m\.?a|b\.?eng|m\.?eng|bachelor|master|ph\.?d|"
-    r"doctorate|doctor|diploma|associate|mba|bs|ms|bsc|msc)\b",
+    r"doctorate|doctor|diploma|associate|mba|bs|ms|bsc|msc)\b"
+    r"|(?:کارشناسی|فوق\s*لیسانس|لیسانس|دکتری|فوق\s*دیپلم|دیپلم)",
     re.IGNORECASE,
 )
 _INSTITUTION_RE = re.compile(
-    r"\b(university|college|institute|school|academy|polytechnic|faculty)\b",
+    r"\b(university|college|institute|school|academy|polytechnic|faculty)\b"
+    r"|(?:دانشگاه|مؤسسه|موسسه|دانشکده|مدرسه|هنرستان)",
     re.IGNORECASE,
 )
 _COMPONENT_SPLIT_RE = re.compile(
     r"\s+[|•]\s+|\s+[—–]\s+|\s+-\s+|\s+@\s+|\s+at\s+",
     re.IGNORECASE,
 )
-_LOCATION_LABEL_RE = re.compile(r"^(?:location|address)\s*:\s*(.+)$", re.IGNORECASE)
+_LOCATION_LABEL_RE = re.compile(
+    r"^(?:location|address|city|محل سکونت|آدرس|شهر)\s*:\s*(.+)$", re.IGNORECASE
+)
+_NAME_LABEL_RE = re.compile(
+    r"^(?:full name|name|نام و نام خانوادگی|نام)\s*:\s*(.+)$", re.IGNORECASE
+)
+_HEADLINE_LABEL_RE = re.compile(
+    r"^(?:headline|title|position|role|عنوان شغلی|سمت|شغل)\s*:\s*(.+)$",
+    re.IGNORECASE,
+)
+_NON_NAME_LINES = frozenset(
+    {
+        "resume",
+        "résumé",
+        "curriculum vitae",
+        "curriculum vitae (cv)",
+        "cv",
+        "bio",
+        "biography",
+        "profile",
+        "personal information",
+        "contact",
+        "contact information",
+        "رزومه",
+        "رزومه کاری",
+        "کارنامه",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -208,11 +319,27 @@ class _ClaimBuilder:
 
 
 def _is_heading(text: str) -> str | None:
-    cleaned = text.strip().strip("#").strip()
-    if not cleaned or len(cleaned) > 60:
+    cleaned = _normalize_line(text)
+    if not cleaned or len(cleaned) > 80:
         return None
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" :.-")
-    return _ALIAS_TO_SECTION.get(cleaned.lower())
+    key = _heading_key(text)
+    if not key:
+        return None
+    exact = _ALIAS_TO_SECTION.get(key)
+    if exact is not None:
+        return exact
+    if ":" in key or "," in key or ";" in key or key.endswith("."):
+        return None
+    for alias, section in _SORTED_ALIASES:
+        if key.startswith(alias + " "):
+            remainder = key[len(alias) :].strip()
+            if len(remainder.split()) <= 2:
+                return section
+        if key.endswith(" " + alias):
+            prefix = key[: -len(alias)].strip()
+            if len(prefix.split()) <= 2:
+                return section
+    return None
 
 
 def _split_sections(
@@ -298,35 +425,61 @@ def _extract_contact_and_header(
 
     name_line: _Line | None = None
     for line in candidates:
-        text = clean_text(line.text, max_length=120)
-        if not text or find_date_range(text) is not None:
+        match = _NAME_LABEL_RE.match(_normalize_line(line.text))
+        if not match:
             continue
-        if ":" in text:
-            continue
-        words = text.split()
-        if not 2 <= len(words) <= 6:
-            continue
-        if len(text) > 80:
+        value = clean_text(match.group(1), max_length=120)
+        if not value:
             continue
         name_line = line
         claim = builder.add(
             [line],
             "contact.full_name",
-            text,
-            {"value": text},
-            confidence=0.75,
+            value,
+            {"value": value},
+            confidence=0.85,
         )
         if claim is not None:
             found["full_name"] = claim
         break
+
+    if name_line is None:
+        for line in candidates:
+            text = clean_text(_normalize_line(line.text), max_length=120)
+            if not text or find_date_range(text) is not None:
+                continue
+            if text.lower().strip(" :.-") in _NON_NAME_LINES:
+                continue
+            if re.match(r"^(?:page|صفحه)\s*\d+", text, re.IGNORECASE):
+                continue
+            if ":" in text:
+                continue
+            words = text.split()
+            if not 2 <= len(words) <= 6:
+                continue
+            if len(text) > 80:
+                continue
+            name_line = line
+            claim = builder.add(
+                [line],
+                "contact.full_name",
+                text,
+                {"value": text},
+                confidence=0.75,
+            )
+            if claim is not None:
+                found["full_name"] = claim
+            break
 
     headline_done = False
     location_done = False
     for line in candidates:
         if line is name_line:
             continue
-        text = clean_text(line.text, max_length=300)
+        text = clean_text(_normalize_line(line.text), max_length=300)
         if not text:
+            continue
+        if _NAME_LABEL_RE.match(text):
             continue
         location_match = _LOCATION_LABEL_RE.match(text)
         if location_match:
@@ -342,7 +495,27 @@ def _extract_contact_and_header(
                     found["location"] = claim
                     location_done = True
             continue
-        if re.match(r"^(?:email|e-mail|phone|mobile|tel|website)\s*:", text, re.I):
+        headline_match = _HEADLINE_LABEL_RE.match(text)
+        if headline_match:
+            if not headline_done:
+                value = clean_text(headline_match.group(1), max_length=120)
+                if value:
+                    claim = builder.add(
+                        [line],
+                        "profile.headline",
+                        value,
+                        {"value": value},
+                        confidence=0.8,
+                    )
+                    if claim is not None:
+                        found["headline"] = claim
+                        headline_done = True
+            continue
+        if re.match(
+            r"^(?:email|e-mail|phone|mobile|tel|website|ایمیل|تلفن|موبایل|وبسایت)\s*:",
+            text,
+            re.IGNORECASE,
+        ):
             continue
         if _EMAIL_RE.search(text) or _URL_RE.search(text) or _YEAR_RE.search(text):
             continue
@@ -596,7 +769,11 @@ def _extract_timeline(
         ).strip(" -–—|,;:")
         header_indices: list[int] = []
         header_texts: list[str] = []
-        if leftover and re.search(r"[A-Za-z]", leftover) and len(leftover.split()) <= 10:
+        if (
+            leftover
+            and re.search(r"[A-Za-z\u0600-\u06FF]", leftover)
+            and len(leftover.split()) <= 10
+        ):
             header_texts = [leftover]
             header_starts[anchor_index] = anchor_index
         else:
@@ -723,7 +900,7 @@ def _extract_skills(lines: list[_Line], builder: _ClaimBuilder) -> None:
             if prefix_clean and len(prefix_clean.split()) <= 5 and remainder.strip():
                 category = prefix_clean
                 text = remainder.strip()
-        for raw_piece in re.split(r"[,;|•●▪]", text):
+        for raw_piece in re.split(r"[,;|•●▪\t]", text):
             name = clean_text(raw_piece, max_length=120)
             if not name or len(name) > 100:
                 continue
@@ -821,6 +998,82 @@ def _extract_summary(lines: list[_Line], builder: _ClaimBuilder) -> None:
     )
 
 
+def _extract_unheaded_entries(
+    lines: list[_Line],
+    builder: _ClaimBuilder,
+    warnings: list[str],
+) -> None:
+    """Fallback for CVs without recognizable section headings.
+
+    Date-anchored blocks are classified as education or experience entries so
+    an unstructured CV still yields reviewable, evidence-linked proposals.
+    """
+
+    anchors = [
+        (index, match)
+        for index, line in enumerate(lines)
+        if (match := find_date_range(line.text)) is not None
+    ]
+    if not anchors:
+        return
+    anchor_indices = [index for index, _match in anchors]
+    header_starts: dict[int, int] = {}
+    header_texts_by_anchor: dict[int, list[str]] = {}
+    for position, (anchor_index, match) in enumerate(anchors):
+        previous_anchor = anchor_indices[position - 1] if position > 0 else -1
+        line_text = lines[anchor_index].text
+        leftover = (
+            line_text[: match.span_start] + " " + line_text[match.span_end :]
+        ).strip(" -–—|,;:")
+        if (
+            leftover
+            and re.search(r"[A-Za-z\u0600-\u06FF]", leftover)
+            and len(leftover.split()) <= 10
+        ):
+            header_texts = [leftover]
+            header_starts[anchor_index] = anchor_index
+        else:
+            header_indices: list[int] = []
+            cursor = anchor_index - 1
+            while (
+                cursor > previous_anchor
+                and len(header_indices) < 2
+                and _looks_like_header(lines[cursor].text)
+            ):
+                header_indices.insert(0, cursor)
+                cursor -= 1
+            if not header_indices and anchor_index - 1 > previous_anchor:
+                header_indices = [anchor_index - 1]
+            header_texts = [lines[index].text for index in header_indices]
+            header_starts[anchor_index] = header_indices[0] if header_indices else anchor_index
+        header_texts_by_anchor[anchor_index] = header_texts
+
+    for position, (anchor_index, match) in enumerate(anchors):
+        start = header_starts[anchor_index]
+        if position + 1 < len(anchors):
+            end = header_starts[anchor_indices[position + 1]]
+        else:
+            end = len(lines)
+        end = max(end, anchor_index + 1)
+        header_texts = header_texts_by_anchor[anchor_index]
+        combined = " ".join(header_texts)
+        if _DEGREE_RE.search(combined) or _INSTITUTION_RE.search(combined):
+            field_path, section = "education.entry", "education"
+        else:
+            field_path, section = "experience.entry", "experience"
+        _emit_timeline_entry(
+            group=lines[start:end],
+            field_path=field_path,
+            section=section,
+            header_texts=header_texts,
+            description_lines=[line.text for line in lines[anchor_index + 1 : end]],
+            dates=_date_fields(match),
+            builder=builder,
+            confidence=0.65,
+            section_warnings=warnings,
+        )
+
+
 def extract_cv_claims(blocks: Sequence[EvidenceBlock]) -> ExtractionResult:
     """Extract deterministic proposals from ordered evidence blocks."""
 
@@ -828,7 +1081,7 @@ def extract_cv_claims(blocks: Sequence[EvidenceBlock]) -> ExtractionResult:
     lines: list[_Line] = []
     for block in ordered:
         for raw_line in (block.text or "").splitlines():
-            cleaned = raw_line.strip()
+            cleaned = _normalize_line(raw_line)
             if cleaned:
                 lines.append(_Line(text=cleaned, block=block))
     if not lines:
@@ -861,6 +1114,8 @@ def extract_cv_claims(blocks: Sequence[EvidenceBlock]) -> ExtractionResult:
     _extract_skills(sections.get("skills", []), builder)
     _extract_certifications(sections.get("certifications", []), builder)
     _extract_links(lines, builder)
+    if not order:
+        _extract_unheaded_entries(lines, builder, warnings)
 
     if builder.skipped_invalid:
         warnings.append(f"skipped_invalid_claims:{builder.skipped_invalid}")

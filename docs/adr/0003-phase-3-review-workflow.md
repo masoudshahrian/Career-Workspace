@@ -17,8 +17,10 @@ never be served as confirmed profile data.
 1. **Deterministic rules extraction only (no LLM in Phase 3).**
    `packages/extraction` parses section headings (summary, experience, education,
    skills, projects, certifications, links), header contact fields, and date
-   ranges with regex rules. Extractor version is recorded on every claim
-   (`careerpilot-cv-rules-v1`). The optional LLM layer remains Phase 6.
+   ranges with regex rules, including tolerant heading matching and Persian
+   headings/months/digits plus an unheaded fallback. Extractor version is
+   recorded on every claim (`careerpilot-cv-rules-v2`). The optional LLM layer
+   remains Phase 6.
 
 2. **Evidence link and raw/normalized values are mandatory.**
    Every extracted claim stores `field_path`, `raw_value` (verbatim source text),

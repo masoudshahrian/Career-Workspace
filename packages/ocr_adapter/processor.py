@@ -21,13 +21,15 @@ from .docx import process_docx
 from .image import process_image
 from .pdf import process_pdf
 from .recognizer import Recognizer
+from .text import process_text
 
 logger = logging.getLogger(__name__)
 
 PDF_EXTENSION = ".pdf"
 DOCX_EXTENSION = ".docx"
+TEXT_EXTENSION = ".txt"
 IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"})
-SUPPORTED_EXTENSIONS = IMAGE_EXTENSIONS | {PDF_EXTENSION, DOCX_EXTENSION}
+SUPPORTED_EXTENSIONS = IMAGE_EXTENSIONS | {PDF_EXTENSION, DOCX_EXTENSION, TEXT_EXTENSION}
 
 _MIME_BY_EXTENSION = {
     ".pdf": "application/pdf",
@@ -39,6 +41,7 @@ _MIME_BY_EXTENSION = {
     ".tiff": "image/tiff",
     ".bmp": "image/bmp",
     ".webp": "image/webp",
+    ".txt": "text/plain",
 }
 
 
@@ -167,6 +170,8 @@ class DocumentProcessor:
                 content: ProcessedContent = process_pdf(path, self._limits, self._recognizer)
             elif extension == DOCX_EXTENSION:
                 content = process_docx(path, self._limits)
+            elif extension == TEXT_EXTENSION:
+                content = process_text(path, self._limits)
             else:
                 content = process_image(path, self._limits, self._recognizer)
         except AdapterRefusal as exc:

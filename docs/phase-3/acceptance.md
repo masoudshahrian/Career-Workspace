@@ -150,14 +150,16 @@ After an end-to-end project review, the following defects were fixed:
 - **Scalar claim supersession:** accepting/editing/manual-adding a scalar claim marks other accepted/edited claims for the same field as `superseded` (audit `claim.superseded`, migration `0003_claim_superseded`), so exactly one canonical claim supplies a scalar field.
 - **Read-only profile GET:** `GET /api/v1/profile` no longer creates a `candidate_profiles` row or commits; registration/manual entry remain the creation paths.
 - **Delete ordering:** `DELETE /api/v1/documents/{id}` commits the database deletion first and then removes the stored object; storage cleanup failure is logged without leaving a dangling DB reference.
+- **Extractor v2 robustness:** `packages/extraction/extractor.py` now matches uppercase, numbered, parenthesized, and Persian section headings; supports Persian months/digits and `YYYY.MM`/`MM.YYYY` dates; extracts labeled name/headline/location fields; and falls back to classifying date-anchored entries as experience/education when a CV has no recognizable section headings.
+- **Plain text uploads:** `.txt` files (UTF-8/UTF-16/Windows-1256) are now accepted through upload validation and a new native text adapter (`packages/ocr_adapter/text.py`), with the UI/file input updated accordingly.
 - **Documentation:** outdated Phase 1/Phase 2 remote and Phase 3-deferred statements were corrected.
 
 Verification after these fixes:
 
 ```text
-host:      36 passed, 3 skipped (integration/OCR smoke require container services)
-container: 46 passed, 1 warning in 86.51s (careerpilot-ai:phase3-fix built on the Phase 2 runtime image)
+host:      38 passed, 3 skipped (integration/OCR smoke require container services)
+container: 48 passed, 1 warning in 232.30s (careerpilot-ai:phase3-fix built on the Phase 2 runtime image)
 alembic:   downgrade base -> upgrade head -> check: No new upgrade operations detected
 ```
 
-The container suite includes the new `test_scalar_claim_supersede_semantics` integration test and expanded claim-validation unit assertions.
+The container suite includes the new `test_scalar_claim_supersede_semantics` integration test, expanded claim-validation unit assertions, and tests for heading variants, Persian dates/headings, unheaded CV fallback, and plain-text resume extraction.

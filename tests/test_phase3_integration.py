@@ -254,7 +254,7 @@ def test_extraction_review_queue_pending_excluded_from_profile(app, settings, tm
     assert experience["evidence"]["page_number"] == 1
     assert "Software Engineer | Example Co" in experience["evidence"]["text"]
     assert experience["method"] == "deterministic_rule"
-    assert experience["extractor_version"] == "careerpilot-cv-rules-v1"
+    assert experience["extractor_version"] == "careerpilot-cv-rules-v2"
 
     education = grouped["education.entry"][0]["normalized_value"]
     assert education["institution"] == "Example University"
