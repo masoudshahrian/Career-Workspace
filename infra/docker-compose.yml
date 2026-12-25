@@ -9,6 +9,7 @@ services:
       POSTGRES_DB: careerpilot
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-create-test-db.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U careerpilot -d careerpilot"]
       interval: 5s
@@ -25,12 +26,13 @@ services:
       retries: 10
 
   api:
+    image: careerpilot-ai:${CAREERPILOT_IMAGE_TAG:-dev}
     build:
       context: ..
       dockerfile: infra/Dockerfile
-    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn api.main:app --host 0.0.0.0 --port 8000"]
     environment:
-      DATABASE_URL: postgresql://careerpilot:careerpilot_dev_only@db:5432/careerpilot
+      DATABASE_URL: postgresql+psycopg://careerpilot:careerpilot_dev_only@db:5432/careerpilot
       REDIS_URL: redis://redis:6379/0
       STORAGE_DIR: /data/storage
       PYTHONPATH: /app/packages:/app/apps
@@ -43,14 +45,20 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   worker:
+    image: careerpilot-ai:${CAREERPILOT_IMAGE_TAG:-dev}
     build:
       context: ..
       dockerfile: infra/Dockerfile
     command: ["python", "-m", "worker.main"]
     environment:
-      DATABASE_URL: postgresql://careerpilot:careerpilot_dev_only@db:5432/careerpilot
+      DATABASE_URL: postgresql+psycopg://careerpilot:careerpilot_dev_only@db:5432/careerpilot
       REDIS_URL: redis://redis:6379/0
       STORAGE_DIR: /data/storage
       PYTHONPATH: /app/packages:/app/apps
@@ -60,6 +68,8 @@ services:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      api:
         condition: service_healthy
 
 volumes:

@@ -1,25 +1,29 @@
-"""Worker entrypoint skeleton.
-
-Queue consumption, persistence, and job lifecycle are intentionally Phase 2.
-"""
+"""CareerPilot worker entrypoint for Phase 2 queue consumption."""
 
 from __future__ import annotations
 
 import argparse
 import os
 import signal
-import time
 
+from ingestion.logging import configure_worker_logging
+from ingestion.service import run_worker
 from ocr_adapter import PIPELINE_VERSION, DefaultDocumentProcessor
+from persistence.config import Settings
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="CareerPilot OCR worker (Phase 1 skeleton)")
+    parser = argparse.ArgumentParser(description="CareerPilot OCR ingestion worker")
     parser.add_argument("--check", action="store_true", help="Validate imports/config and exit")
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Recover stale leases, process at most one due run, then exit",
+    )
     args = parser.parse_args(argv)
 
-    processor = DefaultDocumentProcessor()
     if args.check:
+        processor = DefaultDocumentProcessor()
         print(
             "worker skeleton ok: "
             f"pipeline_version={PIPELINE_VERSION} "
@@ -28,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
+    settings = Settings.from_env()
     stopping = False
 
     def stop(_signum: int, _frame: object) -> None:
@@ -36,10 +41,9 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    print("CareerPilot worker skeleton idle; queue consumption is not implemented until Phase 2")
-    while not stopping:
-        time.sleep(1.0)
-    return 0
+    if not args.once:
+        configure_worker_logging()
+    return run_worker(settings, once=args.once, stop_requested=lambda: stopping)
 
 
 if __name__ == "__main__":
