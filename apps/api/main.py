@@ -50,6 +50,8 @@ from persistence.repository import (
     get_owned_document,
     list_owned_documents,
 )
+from persistence.account import delete_account, export_account_data
+from persistence.security import verify_password
 from persistence.jobs import (
     create_job as create_job_record,
     delete_job_record,
@@ -142,6 +144,10 @@ class ApplicationUpdateRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=5000)
 
 
+class AccountDeleteRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=1024)
+
+
 def _user_public(user: User) -> dict:
     return {
         "id": str(user.id),
@@ -192,6 +198,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise api_error(401, "AUTH_REQUIRED", "Authentication required")
         return user
 
+    def enforce_rate_limit(request: Request, scope: str, limit: int, window_seconds: int = 60) -> None:
+        if limit <= 0:
+            return
+        client_host = request.client.host if request.client else "unknown"
+        try:
+            count = request.app.state.queue.rate_limit_hit(
+                f"{scope}:{client_host}", window_seconds=window_seconds
+            )
+        except redis.RedisError:
+            return
+        if count is not None and count > limit:
+            raise api_error(
+                429,
+                "RATE_LIMITED",
+                "Too many requests; please try again later",
+            )
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
@@ -238,6 +261,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db: Session = Depends(get_db),
     ) -> JSONResponse:
         settings_obj: Settings = request.app.state.settings
+        enforce_rate_limit(
+            request, "auth:register", settings_obj.auth_rate_limit_per_minute
+        )
         if not settings_obj.allow_registration:
             raise api_error(403, "REGISTRATION_DISABLED", "Registration is disabled")
         try:
@@ -264,6 +290,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db: Session = Depends(get_db),
     ) -> JSONResponse:
         settings_obj: Settings = request.app.state.settings
+        enforce_rate_limit(
+            request, "auth:login", settings_obj.auth_rate_limit_per_minute
+        )
         user = authenticate_user(db, email=payload.email, password=payload.password)
         if user is None:
             raise api_error(401, "INVALID_CREDENTIALS", "Invalid email or password")
@@ -309,6 +338,48 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def me(user: User = Depends(get_current_user)) -> dict:
         return {"user": _user_public(user)}
 
+    @app.get("/api/v1/account/export")
+    def export_account(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> JSONResponse:
+        payload = export_account_data(db, user=user)
+        return JSONResponse(
+            payload,
+            headers={
+                "Content-Disposition": 'attachment; filename="careerpilot-account-export.json"'
+            },
+        )
+
+    @app.post("/api/v1/account/delete")
+    def delete_account_endpoint(
+        payload: AccountDeleteRequest,
+        request: Request,
+        response: Response,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        if not user.password_hash or not verify_password(payload.password, user.password_hash):
+            raise api_error(401, "INVALID_CREDENTIALS", "Invalid password")
+        storage: LocalObjectStorage = request.app.state.storage
+        user_id = str(user.id)
+        try:
+            storage_keys = delete_account(db, user=user)
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        for key in storage_keys:
+            try:
+                storage.delete(key)
+            except StorageError:
+                logger.warning(
+                    "account_storage_cleanup_failed",
+                    extra={"user_id": user_id},
+                )
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return {"status": "deleted"}
+
     @app.post("/api/v1/documents", status_code=201)
     def upload_document(
         request: Request,
@@ -319,6 +390,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db: Session = Depends(get_db),
     ) -> JSONResponse:
         settings_obj: Settings = request.app.state.settings
+        if request.app.state.settings.upload_rate_limit_per_minute > 0:
+            enforce_rate_limit(
+                request,
+                "upload:document",
+                settings_obj.upload_rate_limit_per_minute,
+            )
         storage: LocalObjectStorage = request.app.state.storage
         try:
             doc_type = validate_document_type(document_type)
@@ -638,6 +715,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db: Session = Depends(get_db),
     ) -> JSONResponse:
         settings_obj: Settings = request.app.state.settings
+        enforce_rate_limit(
+            request,
+            "upload:job",
+            settings_obj.upload_rate_limit_per_minute,
+        )
         try:
             sanitized_name, extension, _expected_mime = validate_metadata(
                 file.filename, file.content_type

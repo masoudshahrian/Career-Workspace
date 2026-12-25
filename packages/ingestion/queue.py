@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 class RedisJobQueue:
     def __init__(self, client: redis.Redis, *, prefix: str = "careerpilot") -> None:
         self._client = client
+        self._prefix = prefix
         self._key = f"{prefix}:queue"
 
     @classmethod
@@ -44,3 +45,12 @@ class RedisJobQueue:
 
     def ping(self) -> bool:
         return bool(self._client.ping())
+
+    def rate_limit_hit(self, key: str, *, window_seconds: int = 60) -> int | None:
+        """Increment a fixed-window rate-limit counter in Redis (fail-open on caller error)."""
+
+        counter_key = f"{self._prefix}:rate:{key}"
+        count = int(self._client.incr(counter_key))
+        if count == 1:
+            self._client.expire(counter_key, max(1, int(window_seconds)))
+        return count

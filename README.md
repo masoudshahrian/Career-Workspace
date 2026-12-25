@@ -20,6 +20,7 @@ docs/phase-1/             Phase 1 acceptance evidence
 docs/phase-2/             Phase 2 acceptance evidence
 docs/phase-3/             Phase 3 acceptance evidence
 docs/phase-4/             Phase 4 scope and acceptance evidence
+docs/phase-5/             Phase 5 security checklist, runbook, acceptance evidence
 tests/                    synthetic unit/adapter/integration tests (no real CV/PII in Git)
 ```
 
@@ -70,6 +71,9 @@ docker compose -f infra/docker-compose.yml up -d --build
 #   POST /api/v1/applications           (tracked application, optional linked job)
 #   GET  /api/v1/applications, GET/PATCH/DELETE /api/v1/applications/{id}
 #   POST /api/v1/applications/{id}/cover-letter  (deterministic grounded letter + citations)
+#   GET  /api/v1/account/export         (portable owner data export)
+#   POST /api/v1/account/delete         (password-confirmed hard account delete)
+#   python -m ingestion.retention       (retention purge CLI; honors RETENTION_DAYS)
 ```
 
 Phase 4 job matching compares a pasted or uploaded job description against only
@@ -87,6 +91,12 @@ Container tests:
 docker run --rm -e CAREERPILOT_OCR_SMOKE=1 careerpilot-ai:phase3 python -m pytest -q
 docker run --rm -w /app/vendor/lumera/shallows-ingest careerpilot-ai:phase3 python -m pytest -q -p no:cacheprovider
 ```
+
+Phase 5 hardening adds Redis-backed auth/upload rate limits, account
+export/delete privacy operations, a retention purge CLI, and the deployment
+runbook/security checklist in `docs/phase-5/`. See
+`docs/adr/0006-phase-5-hardening.md` for residual risks that require owner
+acceptance before production launch.
 
 `CAREERPILOT_OCR_SMOKE=1` is set in CI; set it for the smoke command if invoking manually.
 

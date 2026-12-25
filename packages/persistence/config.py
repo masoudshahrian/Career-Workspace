@@ -55,6 +55,9 @@ class Settings:
     job_timeout_seconds: int = 120
     job_memory_mb: int = 1536
     worker_stale_seconds: int = 180
+    auth_rate_limit_per_minute: int = 30
+    upload_rate_limit_per_minute: int = 60
+    retention_days: int = 365
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -77,4 +80,11 @@ class Settings:
             job_timeout_seconds=_int_env("JOB_TIMEOUT_SECONDS", cls.job_timeout_seconds),
             job_memory_mb=_int_env("JOB_MEMORY_MB", cls.job_memory_mb),
             worker_stale_seconds=_int_env("WORKER_STALE_SECONDS", cls.worker_stale_seconds),
+            auth_rate_limit_per_minute=_int_env(
+                "AUTH_RATE_LIMIT_PER_MINUTE", cls.auth_rate_limit_per_minute
+            ),
+            upload_rate_limit_per_minute=_int_env(
+                "UPLOAD_RATE_LIMIT_PER_MINUTE", cls.upload_rate_limit_per_minute
+            ),
+            retention_days=_int_env("RETENTION_DAYS", cls.retention_days),
         )
