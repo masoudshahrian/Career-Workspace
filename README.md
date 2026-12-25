@@ -1,21 +1,23 @@
 # CareerPilot AI
 
-Phase 0 audit (completed and approved) is in `docs/audit/`. Phase 1 adds the repository foundation and an evidence-bearing OCR adapter around a pinned snapshot of the Lumera OCR code. Phase 2 adds secure document ingestion: PostgreSQL schema/migrations, local auth/sessions, private local object storage, upload/progress API with a minimal progress UI, Redis wakeup queue + isolated worker lifecycle, structured page/block evidence persistence, audit events, ownership checks, and hard-delete flow.
+Phase 0 audit (completed and approved) is in `docs/audit/`. Phase 1 adds the repository foundation and an evidence-bearing OCR adapter around a pinned snapshot of the Lumera OCR code. Phase 2 adds secure document ingestion: PostgreSQL schema/migrations, local auth/sessions, private local object storage, upload/progress API with a minimal progress UI, Redis wakeup queue + isolated worker lifecycle, structured page/block evidence persistence, audit events, ownership checks, and hard-delete flow. Phase 3 adds deterministic CV extraction and human review: evidence-linked proposed claims, accept/edit/reject/reset workflow, manual profile entries, canonical reviewed profile tables with claim provenance, and a review UI.
 
 ## Layout
 
 ```text
-apps/api/                 FastAPI health, auth, upload/progress/delete endpoints + minimal UI
+apps/api/                 FastAPI auth, upload/progress/delete, claim review/profile endpoints + minimal UI
 apps/worker/              queue/DB worker entrypoint with isolated OCR child jobs
 packages/ocr_adapter/     DocumentProcessor contract + PDF/DOCX/image adapters
-packages/persistence/     SQLAlchemy models, auth/sessions, repository, config
+packages/persistence/     SQLAlchemy models, auth/sessions, repository, review workflow, config
 packages/ingestion/       upload validation, local storage, Redis queue, job lifecycle, runner
+packages/extraction/      deterministic CV rules extractor, date parser, claim value validation
 migrations/               Alembic schema migrations
 vendor/lumera/            unchanged Lumera source/tests snapshot + SHA-256 manifest
 infra/                    Docker image and Compose stack (API, worker, Postgres, Redis)
 docs/adr/                 architecture decisions
 docs/phase-1/             Phase 1 acceptance evidence
 docs/phase-2/             Phase 2 acceptance evidence
+docs/phase-3/             Phase 3 acceptance evidence
 tests/                    synthetic unit/adapter/integration tests (no real CV/PII in Git)
 ```
 
@@ -33,7 +35,7 @@ Integration tests require disposable PostgreSQL (database `careerpilot_test`) an
 $env:CAREERPILOT_TEST_DATABASE_URL = "postgresql+psycopg://careerpilot:careerpilot_dev_only@localhost:5432/careerpilot_test"
 $env:CAREERPILOT_TEST_REDIS_URL = "redis://localhost:6379/0"
 alembic upgrade head
-python -m pytest -q tests/test_phase2_integration.py
+python -m pytest -q tests/test_phase2_integration.py tests/test_phase3_integration.py
 ```
 
 Real Tesseract smoke test is gated by environment variable and runs in the target container/CI:
@@ -55,13 +57,17 @@ docker compose -f infra/docker-compose.yml up -d --build
 #   GET  /api/v1/documents/{id}         (owned evidence pages/blocks)
 #   GET  /api/v1/documents/{id}/status  (progress polling)
 #   DELETE /api/v1/documents/{id}       (hard delete original + evidence)
+#   GET  /api/v1/claims?status=pending  (review queue; filters: status/section/document_id)
+#   POST /api/v1/claims/{id}/{accept,edit,reject,reset}
+#   GET  /api/v1/profile                (reviewed canonical profile only)
+#   POST /api/v1/profile/claims         (explicit manual entry)
 ```
 
 Container tests:
 
 ```bash
-docker run --rm -e CAREERPILOT_OCR_SMOKE=1 careerpilot-ai:phase2 python -m pytest -q
-docker run --rm -w /app/vendor/lumera/shallows-ingest careerpilot-ai:phase2 python -m pytest -q -p no:cacheprovider
+docker run --rm -e CAREERPILOT_OCR_SMOKE=1 careerpilot-ai:phase3 python -m pytest -q
+docker run --rm -w /app/vendor/lumera/shallows-ingest careerpilot-ai:phase3 python -m pytest -q -p no:cacheprovider
 ```
 
 `CAREERPILOT_OCR_SMOKE=1` is set in CI; set it for the smoke command if invoking manually.
@@ -72,6 +78,7 @@ docker run --rm -w /app/vendor/lumera/shallows-ingest careerpilot-ai:phase2 pyth
 - Unsupported/corrupt/encrypted/empty files return a stable refusal/error code; nothing is guessed.
 - OCR output is never auto-verified. `processed` means readable content with page/block evidence, not accuracy.
 - Phase 2 temporary defaults (local auth, local private storage, hard delete, Redis hint queue) are documented in `docs/adr/0002-phase-2-ingestion-defaults.md`; they are not final product/privacy decisions.
+- Phase 3 uses deterministic rules extraction only (`docs/adr/0003-phase-3-review-workflow.md`); extracted values are `pending` until a human accepts/edits them, and pending/rejected claims never appear as confirmed profile data.
 - The real candidate CV lives only in the sibling private folder outside Git; never commit CVs, contact details, or Lumera data.
-- Phase 2 does not include CV semantic extraction, claim review, job matching, cover letters, or LLM calls (Phases 3–6).
+- Phase 3 does not include job matching, cover letters, or LLM calls (Phases 4–6).
 - Licence note: see `docs/adr/0001-vendor-lumera-snapshot.md`; public redistribution of the vendored snapshot awaits owner confirmation.

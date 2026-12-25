@@ -21,6 +21,7 @@ from persistence.models import (
 )
 
 from persistence.auth import add_audit_event
+from persistence.review import store_extracted_claims
 
 VALID_TEXT_ORIGINS = frozenset({"text_layer", "ocr", "native", "none"})
 VALID_CONFIDENCE_SCOPES = frozenset({"none", "candidate_mean", "line_mean"})
@@ -322,6 +323,7 @@ def complete_run(session: Session, run_id: uuid.UUID, result: dict) -> str:
     page_count = 0
     block_count = 0
     origin_counts: dict[str, int] = {}
+    block_rows: list[tuple[DocumentBlock, int]] = []
     if result_status != "refused":
         for raw_page in result.get("pages", []):
             try:
@@ -370,7 +372,31 @@ def complete_run(session: Session, run_id: uuid.UUID, result: dict) -> str:
                     char_end=raw_block.get("char_end"),
                 )
                 session.add(block)
+                block_rows.append((block, page_number))
                 block_count += 1
+
+    extraction_metrics: dict = {
+        "proposed": 0,
+        "sections_found": [],
+        "warnings": [],
+        "extractor_version": None,
+    }
+    if result_status != "refused" and document.document_type == "cv" and block_rows:
+        session.flush()
+        try:
+            with session.begin_nested():
+                extraction_metrics = store_extracted_claims(
+                    session,
+                    document=document,
+                    block_rows=block_rows,
+                )
+        except Exception:  # noqa: BLE001 - keep evidence even if extraction fails
+            extraction_metrics = {
+                "proposed": 0,
+                "sections_found": [],
+                "warnings": ["extraction_failed"],
+                "extractor_version": None,
+            }
 
     _merge_metrics(
         run,
@@ -381,6 +407,7 @@ def complete_run(session: Session, run_id: uuid.UUID, result: dict) -> str:
             "text_origins": origin_counts,
             "mime_type": document.mime_type,
             "dead_letter": False,
+            "claims": extraction_metrics,
         },
     )
     add_audit_event(

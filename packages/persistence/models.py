@@ -285,6 +285,9 @@ class ProfileClaim(Base):
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
 
+    document_block: Mapped["DocumentBlock | None"] = relationship("DocumentBlock")
+    document: Mapped["Document | None"] = relationship("Document")
+
     __table_args__ = (
         CheckConstraint(
             "review_status IN ('pending', 'accepted', 'edited', 'rejected')",
@@ -301,6 +304,177 @@ class ProfileClaim(Base):
         Index("ix_profile_claims_profile_status", "profile_id", "review_status"),
         Index("ix_profile_claims_document_id", "document_id"),
         Index("ix_profile_claims_document_block_id", "document_block_id"),
+    )
+
+
+class ProfileFieldClaim(Base):
+    """Tracks which reviewed claim supplied each canonical scalar profile field."""
+
+    __tablename__ = "profile_field_claims"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("candidate_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    field_path: Mapped[str] = mapped_column(String(255), nullable=False)
+    claim_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("profile_claims.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("profile_id", "field_path", name="uq_profile_field_claims_profile_field"),
+        UniqueConstraint("claim_id", name="uq_profile_field_claims_claim"),
+        Index("ix_profile_field_claims_profile_id", "profile_id"),
+    )
+
+
+class _EntryClaimMixin:
+    """Common provenance columns for canonical reviewed profile rows."""
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("candidate_profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    claim_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("profile_claims.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow, server_default=func.now())
+
+
+class Experience(_EntryClaimMixin, Base):
+    __tablename__ = "experiences"
+
+    company: Mapped[str | None] = mapped_column(Text, nullable=True)
+    title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    start_raw: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    end_raw: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    start_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    start_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_current: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    date_precision: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown", server_default="unknown")
+
+    claim: Mapped[ProfileClaim] = relationship("ProfileClaim")
+
+    __table_args__ = (
+        UniqueConstraint("claim_id", name="uq_experiences_claim"),
+        CheckConstraint("company IS NOT NULL OR title IS NOT NULL", name="ck_experiences_company_or_title"),
+        CheckConstraint(
+            "date_precision IN ('year', 'month', 'unknown')",
+            name="ck_experiences_date_precision",
+        ),
+        Index("ix_experiences_profile_id", "profile_id"),
+    )
+
+
+class Education(_EntryClaimMixin, Base):
+    __tablename__ = "educations"
+
+    institution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    degree: Mapped[str | None] = mapped_column(Text, nullable=True)
+    field_of_study: Mapped[str | None] = mapped_column(Text, nullable=True)
+    location: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    start_raw: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    end_raw: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    start_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    start_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_current: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    date_precision: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown", server_default="unknown")
+
+    claim: Mapped[ProfileClaim] = relationship("ProfileClaim")
+
+    __table_args__ = (
+        UniqueConstraint("claim_id", name="uq_educations_claim"),
+        CheckConstraint(
+            "institution IS NOT NULL OR degree IS NOT NULL",
+            name="ck_educations_institution_or_degree",
+        ),
+        CheckConstraint(
+            "date_precision IN ('year', 'month', 'unknown')",
+            name="ck_educations_date_precision",
+        ),
+        Index("ix_educations_profile_id", "profile_id"),
+    )
+
+
+class Project(_EntryClaimMixin, Base):
+    __tablename__ = "projects"
+
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    start_raw: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    end_raw: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    start_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    start_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_current: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    date_precision: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown", server_default="unknown")
+
+    claim: Mapped[ProfileClaim] = relationship("ProfileClaim")
+
+    __table_args__ = (
+        UniqueConstraint("claim_id", name="uq_projects_claim"),
+        CheckConstraint(
+            "date_precision IN ('year', 'month', 'unknown')",
+            name="ck_projects_date_precision",
+        ),
+        Index("ix_projects_profile_id", "profile_id"),
+    )
+
+
+class Certification(_EntryClaimMixin, Base):
+    __tablename__ = "certifications"
+
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    issuer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    issued_raw: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    issued_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    issued_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    claim: Mapped[ProfileClaim] = relationship("ProfileClaim")
+
+    __table_args__ = (
+        UniqueConstraint("claim_id", name="uq_certifications_claim"),
+        Index("ix_certifications_profile_id", "profile_id"),
+    )
+
+
+class Skill(_EntryClaimMixin, Base):
+    __tablename__ = "skills"
+
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    normalized_name: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    claim: Mapped[ProfileClaim] = relationship("ProfileClaim")
+
+    __table_args__ = (
+        UniqueConstraint("claim_id", name="uq_skills_claim"),
+        Index("ix_skills_profile_id", "profile_id"),
+    )
+
+
+class Link(_EntryClaimMixin, Base):
+    __tablename__ = "links"
+
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+
+    claim: Mapped[ProfileClaim] = relationship("ProfileClaim")
+
+    __table_args__ = (
+        UniqueConstraint("claim_id", name="uq_links_claim"),
+        Index("ix_links_profile_id", "profile_id"),
     )
 
 

@@ -1,10 +1,12 @@
-"""FastAPI application for Phase 2 secure ingestion and evidence store."""
+"""FastAPI application for CareerPilot Phase 3 review workflow."""
 
 from __future__ import annotations
 
 import logging
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 import redis
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
@@ -26,6 +28,7 @@ from ingestion.validation import (
     validate_document_type,
     validate_metadata,
 )
+from extraction import ClaimValidationError
 from ocr_adapter import PIPELINE_VERSION
 from persistence.auth import (
     add_audit_event,
@@ -45,6 +48,20 @@ from persistence.repository import (
     get_or_create_profile,
     get_owned_document,
     list_owned_documents,
+)
+from persistence.review import (
+    ClaimReviewError,
+    accept_claim,
+    add_manual_claim,
+    claim_dict,
+    claim_queue_counts,
+    edit_claim,
+    get_owned_claim,
+    list_owned_claims,
+    profile_dict,
+    reject_claim,
+    remove_document_claims,
+    reset_claim,
 )
 
 logger = logging.getLogger(__name__)
@@ -71,6 +88,16 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class ClaimEditRequest(BaseModel):
+    normalized_value: Any = None
+
+
+class ManualClaimRequest(BaseModel):
+    field_path: str = Field(min_length=3, max_length=255)
+    normalized_value: Any
+    raw_value: str | None = Field(default=None, max_length=4000)
+
+
 def _user_public(user: User) -> dict:
     return {
         "id": str(user.id),
@@ -94,7 +121,7 @@ def _set_session_cookie(response: Response, token: str, settings: Settings) -> N
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     runtime_settings = settings or Settings.from_env()
-    app = FastAPI(title="CareerPilot API", version="0.2.0")
+    app = FastAPI(title="CareerPilot API", version="0.3.0")
     engine = make_engine(runtime_settings.database_url)
     session_factory = make_session_factory(engine)
     app.state.settings = runtime_settings
@@ -141,7 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "status": "ok",
             "service": "api",
             "pipeline_version": PIPELINE_VERSION,
-            "phase": "phase-2-ingestion",
+            "phase": "phase-3-review",
         }
 
     @app.get("/ready")
@@ -385,6 +412,162 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise api_error(404, "DOCUMENT_NOT_FOUND", "Document not found")
         return document_summary(document)
 
+    @app.get("/api/v1/claims")
+    def list_claims(
+        status: str = "pending",
+        document_id: uuid.UUID | None = None,
+        section: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        try:
+            claims = list_owned_claims(
+                db,
+                user_id=user.id,
+                status=status,
+                document_id=document_id,
+                section=section,
+                limit=limit,
+                offset=offset,
+            )
+        except ClaimReviewError as exc:
+            raise api_error(exc.status_code, exc.code, exc.message) from exc
+        return {
+            "claims": [claim_dict(claim) for claim in claims],
+            "counts": claim_queue_counts(db, user_id=user.id),
+        }
+
+    @app.get("/api/v1/claims/{claim_id}")
+    def get_claim(
+        claim_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        claim = get_owned_claim(db, user_id=user.id, claim_id=claim_id)
+        if claim is None:
+            raise api_error(404, "CLAIM_NOT_FOUND", "Claim not found")
+        return {"claim": claim_dict(claim)}
+
+    @app.post("/api/v1/claims/{claim_id}/accept")
+    def accept_claim_endpoint(
+        claim_id: uuid.UUID,
+        payload: ClaimEditRequest | None = None,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        claim = get_owned_claim(
+            db, user_id=user.id, claim_id=claim_id, for_update=True
+        )
+        if claim is None:
+            raise api_error(404, "CLAIM_NOT_FOUND", "Claim not found")
+        try:
+            normalized = None
+            if payload is not None and payload.normalized_value is not None:
+                normalized = payload.normalized_value
+            accept_claim(
+                db,
+                claim,
+                user_id=user.id,
+                normalized_value=normalized,
+            )
+            db.commit()
+        except ClaimValidationError as exc:
+            db.rollback()
+            raise api_error(422, "INVALID_CLAIM_VALUE", str(exc)) from exc
+        except ClaimReviewError as exc:
+            db.rollback()
+            raise api_error(exc.status_code, exc.code, exc.message) from exc
+        return {"claim": claim_dict(claim)}
+
+    @app.post("/api/v1/claims/{claim_id}/edit")
+    def edit_claim_endpoint(
+        claim_id: uuid.UUID,
+        payload: ClaimEditRequest,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        claim = get_owned_claim(
+            db, user_id=user.id, claim_id=claim_id, for_update=True
+        )
+        if claim is None:
+            raise api_error(404, "CLAIM_NOT_FOUND", "Claim not found")
+        try:
+            edit_claim(
+                db,
+                claim,
+                user_id=user.id,
+                normalized_value=payload.normalized_value,
+            )
+            db.commit()
+        except ClaimValidationError as exc:
+            db.rollback()
+            raise api_error(422, "INVALID_CLAIM_VALUE", str(exc)) from exc
+        except ClaimReviewError as exc:
+            db.rollback()
+            raise api_error(exc.status_code, exc.code, exc.message) from exc
+        return {"claim": claim_dict(claim)}
+
+    @app.post("/api/v1/claims/{claim_id}/reject")
+    def reject_claim_endpoint(
+        claim_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        claim = get_owned_claim(
+            db, user_id=user.id, claim_id=claim_id, for_update=True
+        )
+        if claim is None:
+            raise api_error(404, "CLAIM_NOT_FOUND", "Claim not found")
+        reject_claim(db, claim, user_id=user.id)
+        db.commit()
+        return {"claim": claim_dict(claim)}
+
+    @app.post("/api/v1/claims/{claim_id}/reset")
+    def reset_claim_endpoint(
+        claim_id: uuid.UUID,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        claim = get_owned_claim(
+            db, user_id=user.id, claim_id=claim_id, for_update=True
+        )
+        if claim is None:
+            raise api_error(404, "CLAIM_NOT_FOUND", "Claim not found")
+        reset_claim(db, claim, user_id=user.id)
+        db.commit()
+        return {"claim": claim_dict(claim)}
+
+    @app.get("/api/v1/profile")
+    def get_profile(
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        data = profile_dict(db, user_id=user.id)
+        db.commit()
+        return data
+
+    @app.post("/api/v1/profile/claims", status_code=201)
+    def add_manual_profile_claim(
+        payload: ManualClaimRequest,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> JSONResponse:
+        try:
+            claim = add_manual_claim(
+                db,
+                user_id=user.id,
+                field_path=payload.field_path,
+                normalized_value=payload.normalized_value,
+                raw_value=payload.raw_value,
+            )
+            db.commit()
+        except ClaimValidationError as exc:
+            db.rollback()
+            raise api_error(422, "INVALID_CLAIM_VALUE", str(exc)) from exc
+        return JSONResponse({"claim": claim_dict(claim)}, status_code=201)
+
     @app.delete("/api/v1/documents/{document_id}")
     def delete_document(
         document_id: uuid.UUID,
@@ -414,6 +597,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             storage.delete(document.storage_key)
         except StorageError as exc:
             raise api_error(500, "STORAGE_ERROR", "Could not delete stored object") from exc
+        remove_document_claims(db, document)
         db.delete(document)
         add_audit_event(
             db,
@@ -431,118 +615,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-_INDEX_HTML = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CareerPilot AI</title>
-<style>
-body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#1f2933}
-section{border:1px solid #d9e2ec;border-radius:8px;padding:1rem;margin:1rem 0}
-input,select,button{font:inherit;padding:.4rem;margin:.2rem}
-table{width:100%;border-collapse:collapse;margin-top:.5rem}
-td,th{border-bottom:1px solid #e4e7eb;text-align:left;padding:.35rem;font-size:.9rem}
-.status{font-weight:600}
-.hint{color:#52606d;font-size:.85rem}
-</style>
-</head>
-<body>
-<h1>CareerPilot AI <small class="hint">Phase 2 ingestion</small></h1>
-<p id="who" class="hint">Checking session...</p>
-<section id="auth-section">
-  <h2>Sign in or register</h2>
-  <form id="auth-form">
-    <input id="email" type="email" placeholder="Email" required>
-    <input id="password" type="password" placeholder="Password (min 8 chars)" minlength="8" required>
-    <input id="display-name" type="text" placeholder="Display name (register only)">
-    <button type="submit" data-action="login">Login</button>
-    <button type="submit" data-action="register">Register</button>
-  </form>
-</section>
-<section id="upload-section" hidden>
-  <h2>Upload career document</h2>
-  <form id="upload-form">
-    <input id="file" type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" required>
-    <select id="doc-type">
-      <option value="cv">CV</option>
-      <option value="cover_letter">Cover letter</option>
-      <option value="other">Other</option>
-    </select>
-    <button type="submit">Upload</button>
-    <span id="upload-msg" class="hint"></span>
-  </form>
-  <button id="logout">Logout</button>
-</section>
-<section id="docs-section" hidden>
-  <h2>Documents and processing progress</h2>
-  <p class="hint">Status refreshes automatically every 2 seconds.</p>
-  <table>
-    <thead><tr><th>File</th><th>Status</th><th>Run</th><th>Attempts</th><th>Pages/Blocks</th><th>Error</th><th></th></tr></thead>
-    <tbody id="docs-body"></tbody>
-  </table>
-</section>
-<script>
-const who=document.getElementById('who');
-const authSection=document.getElementById('auth-section');
-const uploadSection=document.getElementById('upload-section');
-const docsSection=document.getElementById('docs-section');
-const docsBody=document.getElementById('docs-body');
-let authMode='login';
-
-document.querySelectorAll('#auth-form button').forEach(btn=>btn.addEventListener('click',()=>{authMode=btn.dataset.action;}));
-document.getElementById('auth-form').addEventListener('submit',async ev=>{
-  ev.preventDefault();
-  const body={email:document.getElementById('email').value,password:document.getElementById('password').value};
-  if(authMode==='register'){body.display_name=document.getElementById('display-name').value||null;}
-  const resp=await fetch('/api/v1/auth/'+authMode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const data=await resp.json();
-  if(!resp.ok){alert((data.detail&&data.detail.message)||'Authentication failed');return;}
-  await refresh();
-});
-document.getElementById('logout').addEventListener('click',async()=>{
-  await fetch('/api/v1/auth/logout',{method:'POST'});
-  await refresh();
-});
-document.getElementById('upload-form').addEventListener('submit',async ev=>{
-  ev.preventDefault();
-  const form=new FormData();
-  form.append('file',document.getElementById('file').files[0]);
-  form.append('document_type',document.getElementById('doc-type').value);
-  document.getElementById('upload-msg').textContent='Uploading...';
-  const resp=await fetch('/api/v1/documents',{method:'POST',body:form});
-  const data=await resp.json();
-  if(!resp.ok){document.getElementById('upload-msg').textContent=(data.detail&&data.detail.message)||'Upload failed';return;}
-  document.getElementById('upload-msg').textContent='Queued: '+data.id+(data.duplicate_of?' (duplicate warning)':'');
-  document.getElementById('upload-form').reset();
-  await refresh();
-});
-async function refresh(){
-  const meResp=await fetch('/api/v1/auth/me');
-  if(!meResp.ok){who.textContent='Not signed in';authSection.hidden=false;uploadSection.hidden=true;docsSection.hidden=true;return;}
-  const me=await meResp.json();
-  who.textContent='Signed in as '+(me.user.display_name||me.user.email);
-  authSection.hidden=true;uploadSection.hidden=false;docsSection.hidden=false;
-  const resp=await fetch('/api/v1/documents');
-  if(!resp.ok)return;
-  const data=await resp.json();
-  docsBody.innerHTML='';
-  for(const doc of data.documents){
-    const run=doc.latest_run||{};
-    const tr=document.createElement('tr');
-    const cells=[doc.original_filename,doc.status,run.status||'-',(run.attempts||0)+'/'+(run.max_attempts||0),doc.page_count+'/'+doc.block_count,run.error_code||''];
-    for(const value of cells){const td=document.createElement('td');td.textContent=value;tr.appendChild(td);}
-    const td=document.createElement('td');const btn=document.createElement('button');btn.textContent='Delete';
-    btn.addEventListener('click',async()=>{if(confirm('Delete this document and its evidence?')){await fetch('/api/v1/documents/'+doc.id,{method:'DELETE'});await refresh();}});
-    td.appendChild(btn);tr.appendChild(td);docsBody.appendChild(tr);
-  }
-}
-refresh();
-setInterval(()=>{if(!docsSection.hidden)refresh();},2000);
-</script>
-</body>
-</html>
-"""
+_INDEX_HTML = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
 
 
 app = create_app()

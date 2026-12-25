@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CareerPilot AI — Review</title>
+<style>
+:root{color-scheme:light;--ink:#1f2933;--muted:#52606d;--line:#d9e2ec;--bg:#f7f9fb;--card:#ffffff;--accent:#2563eb;--danger:#b91c1c;--ok:#047857}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:1.5rem;background:var(--bg);color:var(--ink);max-width:1280px;margin-inline:auto}
+h1{margin:0 0 .25rem;font-size:1.6rem}
+h2{font-size:1.1rem;margin:0 0 .75rem}
+h3{font-size:.95rem;margin:.75rem 0 .35rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1rem;margin:1rem 0;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+input,select,button,textarea{font:inherit;padding:.4rem .5rem;border:1px solid #bcccdc;border-radius:6px;background:#fff;color:var(--ink)}
+button{cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{background:#fff;border-color:#fca5a5;color:var(--danger)}
+button:disabled{opacity:.55;cursor:not-allowed}
+textarea{width:100%;min-height:120px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
+.hint{color:var(--muted);font-size:.85rem}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem}
+table{width:100%;border-collapse:collapse;margin-top:.5rem}
+td,th{border-bottom:1px solid #e4e7eb;text-align:left;padding:.4rem;font-size:.88rem;vertical-align:top}
+.claim{border:1px solid var(--line);border-radius:8px;padding:.85rem;margin:.75rem 0;background:#fff}
+.claim header{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-bottom:.5rem}
+.badge{display:inline-block;border-radius:999px;padding:.1rem .5rem;font-size:.75rem;border:1px solid var(--line);background:#f0f4f8;color:#334e68}
+.badge.pending{background:#fff7ed;border-color:#fdba74;color:#9a3412}
+.badge.accepted,.badge.edited{background:#ecfdf5;border-color:#6ee7b7;color:#065f46}
+.badge.rejected{background:#fef2f2;border-color:#fca5a5;color:#991b1b}
+.badge.manual{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8}
+.panel{border:1px solid var(--line);border-radius:6px;padding:.6rem;background:#fbfdff;min-width:0}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.78rem}
+.evidence{white-space:pre-wrap;word-break:break-word;font-size:.85rem}
+.msg{font-size:.85rem;color:var(--muted);margin-top:.4rem}
+.msg.error{color:var(--danger)}
+.rowline{display:flex;flex-wrap:wrap;gap:.25rem .75rem;font-size:.9rem}
+.rowline span.label{color:var(--muted)}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
+</style>
+</head>
+<body>
+<h1>CareerPilot AI <small class="hint">Phase 3 — evidence review</small></h1>
+<p id="who" class="hint">Checking session...</p>
+<section id="auth-section">
+  <h2>Sign in or register</h2>
+  <form id="auth-form" class="row">
+    <input id="email" type="email" placeholder="Email" required>
+    <input id="password" type="password" placeholder="Password (min 8 chars)" minlength="8" required>
+    <input id="display-name" type="text" placeholder="Display name (register only)">
+    <button type="submit" data-action="login">Login</button>
+    <button type="submit" data-action="register">Register</button>
+  </form>
+  <p id="auth-msg" class="msg"></p>
+</section>
+
+<div id="workspace" hidden>
+  <section id="upload-section">
+    <h2>Upload career document</h2>
+    <form id="upload-form" class="row">
+      <input id="file" type="file" accept=".pdf,.docx,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" required>
+      <select id="doc-type">
+        <option value="cv">CV</option>
+        <option value="cover_letter">Cover letter</option>
+        <option value="other">Other</option>
+      </select>
+      <button type="submit" class="primary">Upload</button>
+      <button id="logout" type="button">Logout</button>
+      <span id="upload-msg" class="msg"></span>
+    </form>
+    <h3>Documents and processing</h3>
+    <table>
+      <thead><tr><th>File</th><th>Status</th><th>Run</th><th>Attempts</th><th>Pages/Blocks</th><th>Claims</th><th>Error</th><th></th></tr></thead>
+      <tbody id="docs-body"></tbody>
+    </table>
+  </section>
+
+  <section id="review-section">
+    <h2>Review queue</h2>
+    <div class="row">
+      <label>Status
+        <select id="filter-status">
+          <option value="pending">Pending</option>
+          <option value="accepted">Accepted</option>
+          <option value="edited">Edited</option>
+          <option value="rejected">Rejected</option>
+          <option value="all">All</option>
+        </select>
+      </label>
+      <label>Section
+        <select id="filter-section">
+          <option value="">All sections</option>
+          <option value="contact">Contact</option>
+          <option value="profile">Profile</option>
+          <option value="experience">Experience</option>
+          <option value="education">Education</option>
+          <option value="project">Projects</option>
+          <option value="certification">Certifications</option>
+          <option value="skill">Skills</option>
+          <option value="link">Links</option>
+        </select>
+      </label>
+      <button id="refresh-queue" type="button">Refresh queue</button>
+      <span id="queue-counts" class="hint"></span>
+    </div>
+    <div id="claims-list"></div>
+  </section>
+
+  <section id="manual-section">
+    <h2>Add manual profile entry</h2>
+    <p class="hint">Manual entries are explicitly entered by you and are immediately part of your reviewed profile (marked manual).</p>
+    <form id="manual-form">
+      <div class="row">
+        <label>Field
+          <select id="manual-field">
+            <option value="contact.full_name">contact.full_name</option>
+            <option value="contact.email">contact.email</option>
+            <option value="contact.phone">contact.phone</option>
+            <option value="contact.location">contact.location</option>
+            <option value="profile.headline">profile.headline</option>
+            <option value="profile.summary">profile.summary</option>
+            <option value="experience.entry">experience.entry</option>
+            <option value="education.entry">education.entry</option>
+            <option value="project.entry">project.entry</option>
+            <option value="certification.entry">certification.entry</option>
+            <option value="skill.entry">skill.entry</option>
+            <option value="link.entry">link.entry</option>
+          </select>
+        </label>
+        <label>Optional raw/source note
+          <input id="manual-raw" type="text" maxlength="4000" placeholder="e.g. entered from paper notes">
+        </label>
+        <button type="submit" class="primary">Add manual entry</button>
+      </div>
+      <label class="hint" for="manual-json">normalized_value JSON</label>
+      <textarea id="manual-json" spellcheck="false" required></textarea>
+      <p id="manual-msg" class="msg"></p>
+    </form>
+  </section>
+
+  <section id="profile-section">
+    <h2>Reviewed canonical profile</h2>
+    <p class="hint">Only accepted, edited, or explicit manual entries appear here; pending and rejected claims are excluded.</p>
+    <div id="profile-summary"></div>
+    <h3>Canonical JSON</h3>
+    <textarea id="profile-json" readonly spellcheck="false" style="min-height:220px"></textarea>
+  </section>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const who = $('who'), authSection = $('auth-section'), workspace = $('workspace');
+  const authMsg = $('auth-msg'), uploadMsg = $('upload-msg'), manualMsg = $('manual-msg');
+  const docsBody = $('docs-body'), claimsList = $('claims-list'), profileSummary = $('profile-summary');
+  let authMode = 'login';
+
+  const manualSkeletons = {
+    'contact.full_name': {value: 'Full Name'},
+    'contact.email': {value: 'name@example.test'},
+    'contact.phone': {value: '+1 555 010 1234'},
+    'contact.location': {value: 'City, Country'},
+    'profile.headline': {value: 'Professional headline'},
+    'profile.summary': {value: 'Short professional summary'},
+    'experience.entry': {company: 'Example Co', title: 'Software Engineer', location: null, description: 'What you did', start_raw: '2020', end_raw: 'Present', start_year: 2020, start_month: null, end_year: null, end_month: null, is_current: true, date_precision: 'year', warnings: []},
+    'education.entry': {institution: 'Example University', degree: 'B.Sc.', field_of_study: 'Computer Science', location: null, description: null, start_raw: '2016', end_raw: '2020', start_year: 2016, start_month: null, end_year: 2020, end_month: null, is_current: false, date_precision: 'year', warnings: []},
+    'project.entry': {name: 'Example Project', description: 'What it does', url: 'https://example.test/project', start_raw: null, end_raw: null, start_year: null, start_month: null, end_year: null, end_month: null, is_current: null, date_precision: 'unknown', warnings: []},
+    'certification.entry': {name: 'Example Certificate', issuer: 'Example Issuer', issued_raw: '2024', issued_year: 2024, issued_month: null, warnings: []},
+    'skill.entry': {name: 'Python', normalized_name: 'python', category: 'Languages'},
+    'link.entry': {label: 'GitHub', url: 'https://github.com/example'}
+  };
+
+  function el(tag, attrs, children){
+    const node = document.createElement(tag);
+    if (attrs) {
+      for (const [key, value] of Object.entries(attrs)) {
+        if (key === 'className') node.className = value;
+        else if (key === 'text') node.textContent = value;
+        else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
+        else node.setAttribute(key, value);
+      }
+    }
+    if (children !== undefined) {
+      for (const child of Array.isArray(children) ? children : [children]) {
+        if (child === null || child === undefined) continue;
+        node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
+      }
+    }
+    return node;
+  }
+
+  async function api(path, options){
+    const response = await fetch(path, Object.assign({credentials: 'same-origin'}, options || {}));
+    let data = null;
+    try { data = await response.json(); } catch (_err) { data = null; }
+    if (!response.ok) {
+      const detail = data && data.detail;
+      const message = (detail && (detail.message || (typeof detail === 'string' ? detail : detail.code))) || ('Request failed (' + response.status + ')');
+      const error = new Error(message);
+      error.status = response.status;
+      error.code = detail && detail.code;
+      throw error;
+    }
+    return data;
+  }
+
+  document.querySelectorAll('#auth-form button').forEach(btn => {
+    btn.addEventListener('click', () => { authMode = btn.dataset.action; });
+  });
+  $('auth-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    authMsg.textContent = '';
+    const body = {email: $('email').value, password: $('password').value};
+    if (authMode === 'register') body.display_name = $('display-name').value || null;
+    try {
+      await api('/api/v1/auth/' + authMode, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      await refreshAll();
+    } catch (error) {
+      authMsg.className = 'msg error';
+      authMsg.textContent = error.message;
+    }
+  });
+  $('logout').addEventListener('click', async () => {
+    await fetch('/api/v1/auth/logout', {method: 'POST', credentials: 'same-origin'});
+    await refreshAll();
+  });
+  $('upload-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const fileInput = $('file');
+    if (!fileInput.files.length) return;
+    const form = new FormData();
+    form.append('file', fileInput.files[0]);
+    form.append('document_type', $('doc-type').value);
+    uploadMsg.className = 'msg';
+    uploadMsg.textContent = 'Uploading...';
+    try {
+      const data = await api('/api/v1/documents', {method: 'POST', body: form});
+      uploadMsg.textContent = 'Queued: ' + data.id + (data.duplicate_of ? ' (duplicate warning)' : '');
+      $('upload-form').reset();
+      await refreshDocs();
+      await refreshQueue();
+    } catch (error) {
+      uploadMsg.className = 'msg error';
+      uploadMsg.textContent = error.message;
+    }
+  });
+
+  function actionButton(label, className, handler){
+    return el('button', {type: 'button', className: className || '', text: label, onClick: handler});
+  }
+
+  function evidenceNode(claim){
+    const evidence = claim.evidence;
+    if (!evidence) return el('div', {className: 'hint', text: 'Manual entry (no source block)'});
+    const meta = 'Page ' + (evidence.page_number == null ? '?' : evidence.page_number)
+      + ' · block ' + evidence.block_index + ' · ' + evidence.kind + ' · ' + evidence.source
+      + (evidence.confidence == null ? '' : ' · confidence ' + Number(evidence.confidence).toFixed(2));
+    return el('div', null, [
+      el('div', {className: 'hint', text: meta}),
+      el('div', {className: 'evidence', text: evidence.text})
+    ]);
+  }
+
+  function renderClaim(claim){
+    const card = el('article', {className: 'claim'});
+    const statusBadge = el('span', {className: 'badge ' + claim.review_status, text: claim.review_status});
+    const header = el('header', null, [
+      el('strong', {text: claim.field_path}),
+      statusBadge,
+      claim.method === 'manual' ? el('span', {className: 'badge manual', text: 'manual'}) : null,
+      el('span', {className: 'hint', text: 'method: ' + claim.method + ' · confidence: ' + (claim.confidence == null ? 'n/a' : Number(claim.confidence).toFixed(2))}),
+      claim.document_filename ? el('span', {className: 'hint', text: 'source: ' + claim.document_filename}) : null
+    ]);
+    card.appendChild(header);
+    if (claim.warnings && claim.warnings.length) {
+      card.appendChild(el('p', {className: 'msg', text: 'Warnings: ' + claim.warnings.join(', ')}));
+    }
+    const proposedPanel = el('div', {className: 'panel'}, [
+      el('h3', {text: 'Proposed value'}),
+      el('pre', {text: JSON.stringify(claim.normalized_value, null, 2)}),
+      claim.raw_value ? el('h3', {text: 'Raw extracted text'}) : null,
+      claim.raw_value ? el('div', {className: 'evidence', text: claim.raw_value}) : null
+    ]);
+    const evidencePanel = el('div', {className: 'panel'}, [
+      el('h3', {text: 'Source evidence'}),
+      evidenceNode(claim)
+    ]);
+    card.appendChild(el('div', {className: 'grid'}, [proposedPanel, evidencePanel]));
+
+    const message = el('p', {className: 'msg'});
+    const editorWrap = el('div', {hidden: ''});
+    const editor = el('textarea', {spellcheck: 'false'});
+    editor.value = JSON.stringify(claim.normalized_value, null, 2);
+    let saveButton = null;
+    const actions = el('div', {className: 'row', style: 'margin-top:.6rem'});
+
+    async function runAction(path, body){
+      message.className = 'msg';
+      message.textContent = 'Saving...';
+      try {
+        await api(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+        await Promise.all([refreshQueue(), refreshProfile()]);
+      } catch (error) {
+        message.className = 'msg error';
+        message.textContent = error.message;
+      }
+    }
+
+    if (claim.review_status === 'pending' || claim.review_status === 'accepted' || claim.review_status === 'edited') {
+      actions.appendChild(actionButton('Accept', 'primary', () => runAction('/api/v1/claims/' + claim.id + '/accept')));
+      actions.appendChild(actionButton('Edit JSON', '', () => {
+        editorWrap.hidden = !editorWrap.hidden;
+        if (saveButton) saveButton.hidden = editorWrap.hidden;
+      }));
+      actions.appendChild(actionButton('Reject', 'danger', () => {
+        if (confirm('Reject this proposed claim? It will be removed from the canonical profile.')) {
+          runAction('/api/v1/claims/' + claim.id + '/reject');
+        }
+      }));
+    } else if (claim.review_status === 'rejected') {
+      actions.appendChild(actionButton('Reset to pending', '', () => runAction('/api/v1/claims/' + claim.id + '/reset')));
+    }
+    saveButton = actionButton('Save edit', 'primary', () => {
+      let parsed;
+      try { parsed = JSON.parse(editor.value); }
+      catch (error) { message.className = 'msg error'; message.textContent = 'Invalid JSON: ' + error.message; return; }
+      runAction('/api/v1/claims/' + claim.id + '/edit', {normalized_value: parsed});
+    });
+    saveButton.hidden = true;
+    actions.appendChild(saveButton);
+    card.appendChild(actions);
+    editorWrap.appendChild(el('p', {className: 'hint', text: 'Edit normalized_value JSON (edited claims remain canonical after saving):'}));
+    editorWrap.appendChild(editor);
+    card.appendChild(editorWrap);
+    card.appendChild(message);
+    return card;
+  }
+
+  async function refreshQueue(){
+    const params = new URLSearchParams();
+    params.set('status', $('filter-status').value);
+    const section = $('filter-section').value;
+    if (section) params.set('section', section);
+    params.set('limit', '200');
+    try {
+      const data = await api('/api/v1/claims?' + params.toString());
+      const counts = data.counts || {};
+      $('queue-counts').textContent = 'pending ' + (counts.pending || 0) + ' · accepted ' + (counts.accepted || 0)
+        + ' · edited ' + (counts.edited || 0) + ' · rejected ' + (counts.rejected || 0);
+      claimsList.replaceChildren();
+      if (!data.claims.length) {
+        claimsList.appendChild(el('p', {className: 'hint', text: 'No claims match this filter.'}));
+        return;
+      }
+      for (const claim of data.claims) claimsList.appendChild(renderClaim(claim));
+    } catch (error) {
+      if (error.status === 401) return;
+      claimsList.replaceChildren(el('p', {className: 'msg error', text: error.message}));
+    }
+  }
+
+  function profileLine(label, value){
+    if (value === null || value === undefined || value === '') return null;
+    return el('span', null, [el('span', {className: 'label', text: label + ': '}), String(value)]);
+  }
+
+  function entryLine(title, row){
+    const source = row.is_manual ? 'manual' : ('claim ' + String(row.claim_id || '').slice(0, 8));
+    const details = [];
+    for (const [key, value] of Object.entries(row)) {
+      if (['id','claim_id','method','is_manual','warnings'].includes(key)) continue;
+      if (value === null || value === undefined || value === '') continue;
+      details.push(el('span', null, [el('span', {className: 'label', text: key + ': '}), String(value)]));
+    }
+    return el('div', {className: 'panel', style: 'margin-bottom:.5rem'}, [
+      el('div', {className: 'row'}, [
+        el('strong', {text: title}),
+        el('span', {className: 'badge ' + (row.is_manual ? 'manual' : ''), text: source}),
+        ...(row.warnings && row.warnings.length ? [el('span', {className: 'badge pending', text: row.warnings.join(', ')})] : [])
+      ]),
+      el('div', {className: 'rowline', style: 'margin-top:.35rem'}, details)
+    ]);
+  }
+
+  async function refreshProfile(){
+    try {
+      const data = await api('/api/v1/profile');
+      $('profile-json').value = JSON.stringify(data, null, 2);
+      profileSummary.replaceChildren();
+      const p = data.profile || {};
+      const basics = el('div', {className: 'rowline'}, [
+        profileLine('Name', p.full_name), profileLine('Headline', p.headline),
+        profileLine('Email', p.email), profileLine('Phone', p.phone),
+        profileLine('Location', p.location), profileLine('Summary', p.summary),
+        el('span', {className: 'label', text: 'Pending claims: ' + (data.pending_claims || 0)})
+      ]);
+      profileSummary.appendChild(el('div', {className: 'panel', style: 'margin-bottom:.75rem'}, [basics]));
+      const sections = [
+        ['Experience', data.experiences || [], row => (row.title || '') + (row.title && row.company ? ' @ ' : '') + (row.company || '') || 'Experience entry'],
+        ['Education', data.educations || [], row => (row.degree || '') + (row.degree && row.institution ? ' — ' : '') + (row.institution || '') || 'Education entry'],
+        ['Projects', data.projects || [], row => row.name || 'Project'],
+        ['Certifications', data.certifications || [], row => row.name || 'Certification'],
+        ['Skills', data.skills || [], row => row.name || 'Skill'],
+        ['Links', data.links || [], row => (row.label || '') + ' ' + (row.url || '')]
+      ];
+      for (const [label, rows, titleFn] of sections) {
+        if (!rows.length) continue;
+        const wrap = el('div', null, [el('h3', {text: label})]);
+        for (const row of rows) wrap.appendChild(entryLine(titleFn(row), row));
+        profileSummary.appendChild(wrap);
+      }
+      if (!(data.experiences || []).length && !(data.educations || []).length && !p.full_name && !(data.skills || []).length) {
+        profileSummary.appendChild(el('p', {className: 'hint', text: 'No reviewed profile data yet. Accept claims or add a manual entry.'}));
+      }
+    } catch (error) {
+      if (error.status === 401) return;
+      profileSummary.replaceChildren(el('p', {className: 'msg error', text: error.message}));
+    }
+  }
+
+  async function refreshDocs(){
+    try {
+      const data = await api('/api/v1/documents');
+      docsBody.replaceChildren();
+      for (const doc of data.documents) {
+        const run = doc.latest_run || {};
+        const metrics = run.metrics || {};
+        const tr = document.createElement('tr');
+        const cells = [doc.original_filename, doc.status, run.status || '-', (run.attempts || 0) + '/' + (run.max_attempts || 0),
+          doc.page_count + '/' + doc.block_count, metrics.claims_proposed || 0, run.error_code || ''];
+        for (const value of cells) {
+          const td = document.createElement('td'); td.textContent = String(value); tr.appendChild(td);
+        }
+        const td = document.createElement('td');
+        td.appendChild(actionButton('Delete', 'danger', async () => {
+          if (!confirm('Delete this document and its evidence?')) return;
+          try { await api('/api/v1/documents/' + doc.id, {method: 'DELETE'}); await refreshAll(); }
+          catch (error) { alert(error.message); }
+        }));
+        tr.appendChild(td);
+        docsBody.appendChild(tr);
+      }
+    } catch (error) {
+      if (error.status === 401) return;
+    }
+  }
+
+  $('filter-status').addEventListener('change', refreshQueue);
+  $('filter-section').addEventListener('change', refreshQueue);
+  $('refresh-queue').addEventListener('click', () => { refreshQueue(); refreshProfile(); });
+
+  const manualField = $('manual-field'), manualJson = $('manual-json');
+  function syncManualSkeleton(){
+    manualJson.value = JSON.stringify(manualSkeletons[manualField.value] || {value: ''}, null, 2);
+    manualMsg.textContent = '';
+  }
+  manualField.addEventListener('change', syncManualSkeleton);
+  syncManualSkeleton();
+
+  $('manual-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    manualMsg.className = 'msg';
+    let normalized;
+    try { normalized = JSON.parse(manualJson.value); }
+    catch (error) { manualMsg.className = 'msg error'; manualMsg.textContent = 'Invalid JSON: ' + error.message; return; }
+    try {
+      await api('/api/v1/profile/claims', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({field_path: manualField.value, normalized_value: normalized, raw_value: $('manual-raw').value || null})});
+      manualMsg.textContent = 'Manual entry saved.';
+      $('manual-raw').value = '';
+      await Promise.all([refreshProfile(), refreshQueue()]);
+    } catch (error) {
+      manualMsg.className = 'msg error';
+      manualMsg.textContent = error.message;
+    }
+  });
+
+  async function refreshAll(){
+    let me = null;
+    try { me = await api('/api/v1/auth/me'); }
+    catch (_error) { me = null; }
+    if (!me) {
+      who.textContent = 'Not signed in';
+      authSection.hidden = false; workspace.hidden = true;
+      return;
+    }
+    who.textContent = 'Signed in as ' + ((me.user && (me.user.display_name || me.user.email)) || 'user');
+    authSection.hidden = true; workspace.hidden = false;
+    await refreshDocs();
+    await Promise.all([refreshQueue(), refreshProfile()]);
+  }
+
+  refreshAll();
+  setInterval(() => { if (!workspace.hidden) refreshDocs(); }, 2000);
+})();
+</script>
+</body>
+</html>

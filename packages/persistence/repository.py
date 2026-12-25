@@ -36,6 +36,7 @@ def run_summary(run: ProcessingRun | None) -> dict | None:
     if run is None:
         return None
     metrics = run.metrics or {}
+    claims = metrics.get("claims") if isinstance(metrics.get("claims"), dict) else {}
     return {
         "id": str(run.id),
         "pipeline_version": run.pipeline_version,
@@ -56,6 +57,8 @@ def run_summary(run: ProcessingRun | None) -> dict | None:
             "text_origins": dict(metrics.get("text_origins", {}) or {}),
             "dead_letter": bool(metrics.get("dead_letter", False)),
             "last_error": metrics.get("last_error"),
+            "claims_proposed": int(claims.get("proposed", 0) or 0),
+            "extraction_warnings": list(claims.get("warnings", [])),
         },
     }
 
