@@ -152,6 +152,20 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     </div>
   </section>
 
+  <section id="job-search-section">
+    <h2>Find jobs online</h2>
+    <p class="hint">Enter a job title and CareerPilot searches public job APIs, then ranks results against only your reviewed canonical profile. Every listing links to its original source.</p>
+    <form id="job-search-form">
+      <div class="row">
+        <input id="job-search-title" type="text" maxlength="200" placeholder="Job title (e.g. Backend Engineer)" required>
+        <input id="job-search-location" type="text" maxlength="200" placeholder="Location (optional)">
+        <button type="submit" class="primary">Search jobs</button>
+      </div>
+      <p id="job-search-msg" class="msg"></p>
+    </form>
+    <div id="job-search-results"></div>
+  </section>
+
   <section id="jobs-section">
     <h2>Job description matching</h2>
     <p class="hint">Paste a job description to compare its terms against only your reviewed canonical profile. Every match cites the reviewed profile claim; pending/rejected claims are never used.</p>
@@ -214,6 +228,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
   const docsBody = $('docs-body'), claimsList = $('claims-list'), profileSummary = $('profile-summary');
   const jobsList = $('jobs-list'), jobResult = $('job-result'), jobMsg = $('job-msg');
   const applicationsList = $('applications-list'), applicationDetail = $('application-detail'), applicationMsg = $('application-msg');
+  const jobSearchResults = $('job-search-results'), jobSearchMsg = $('job-search-msg');
   let authMode = 'login';
 
   const manualSkeletons = {
@@ -619,6 +634,53 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
 
   $('export-profile').addEventListener('click', () => {
     window.location.href = '/api/v1/profile/export';
+  });
+
+  $('job-search-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    jobSearchMsg.className = 'msg';
+    const title = $('job-search-title').value.trim();
+    if (!title) { jobSearchMsg.className = 'msg error'; jobSearchMsg.textContent = 'Enter a job title first.'; return; }
+    jobSearchMsg.textContent = 'Searching public job sources...';
+    jobSearchResults.replaceChildren();
+    try {
+      const data = await api('/api/v1/jobs/search', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({job_title: title, location: $('job-search-location').value || null, limit: 20})
+      });
+      const providers = (data.providers_used || []).join(', ') || 'none';
+      let summary = 'Found ' + (data.total_found || 0) + ' listings via ' + providers
+        + '; showing top ' + (data.results || []).length + '.';
+      if (data.warnings && data.warnings.length) summary += ' Warnings: ' + data.warnings.join(', ') + '.';
+      if (data.pending_claims) summary += ' ' + data.pending_claims + ' pending claims were not used for ranking.';
+      jobSearchMsg.textContent = summary;
+      if (!(data.results || []).length) {
+        jobSearchResults.appendChild(el('p', {className: 'hint', text: 'No matching listings found. Try a broader job title or check your reviewed profile skills.'}));
+        return;
+      }
+      for (const item of data.results) {
+        const match = item.match || {};
+        const header = el('div', {className: 'row'}, [
+          el('a', {href: item.url, target: '_blank', rel: 'noopener noreferrer', text: item.title}),
+          el('span', {className: 'hint', text: (item.company || '') + (item.location ? ' · ' + item.location : '')}),
+          el('span', {className: 'badge', text: 'matched ' + (match.matched_count || 0) + ' · ' + (match.coverage_percent || 0) + '%'}),
+          el('span', {className: 'badge manual', text: item.source})
+        ]);
+        const panel = el('div', {className: 'claim'}, [header]);
+        if (item.snippet) panel.appendChild(el('p', {className: 'evidence', text: item.snippet}));
+        if ((match.matched_terms || []).length) {
+          panel.appendChild(el('div', {className: 'hint', text: 'Matched terms: ' + match.matched_terms.join(', ')}));
+        }
+        if ((match.gap_terms || []).length) {
+          panel.appendChild(el('div', {className: 'hint', text: 'Possible gaps: ' + match.gap_terms.join(', ')}));
+        }
+        jobSearchResults.appendChild(panel);
+      }
+    } catch (error) {
+      jobSearchMsg.className = 'msg error';
+      jobSearchMsg.textContent = error.message;
+    }
   });
 
   $('job-upload-form').addEventListener('submit', async ev => {

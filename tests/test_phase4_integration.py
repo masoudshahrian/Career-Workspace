@@ -230,6 +230,60 @@ def test_job_description_validation_and_whitespace_rejection(app):
     assert client.get("/api/v1/jobs").status_code == 200
 
 
+def test_job_search_endpoint_uses_reviewed_profile(app, monkeypatch):
+    import api.main as api_main
+
+    client = TestClient(app)
+    _register(client, "jobsearch@example.test")
+    skill = _manual_skill(client, "Python")
+    captured = {}
+
+    def fake_search(job_title, profile_data, **kwargs):
+        captured["job_title"] = job_title
+        captured["skills"] = {row["name"] for row in profile_data["skills"]}
+        return {
+            "query": {"job_title": job_title, "location": None, "profile_keywords": ["python"]},
+            "providers_used": ["fake"],
+            "warnings": [],
+            "total_found": 1,
+            "results": [
+                {
+                    "source": "fake",
+                    "external_id": "1",
+                    "title": "Backend Engineer",
+                    "company": "Example Co",
+                    "location": "Remote",
+                    "remote": True,
+                    "url": "https://example.test/job1",
+                    "tags": ["Python"],
+                    "published_at": None,
+                    "snippet": "Python backend role",
+                    "match": {
+                        "matched_terms": ["Python"],
+                        "gap_terms": [],
+                        "matched_count": 1,
+                        "gap_count": 0,
+                        "coverage_percent": 100.0,
+                    },
+                }
+            ],
+            "profile_row_version": profile_data["profile"]["row_version"],
+            "pending_claims": profile_data["pending_claims"],
+        }
+
+    monkeypatch.setattr(api_main, "search_web_jobs", fake_search)
+    response = client.post(
+        "/api/v1/jobs/search",
+        json={"job_title": "Backend Engineer", "location": "Remote", "limit": 10},
+    )
+    assert response.status_code == 200, response.text
+    assert captured["job_title"] == "Backend Engineer"
+    assert "Python" in captured["skills"]
+    assert response.json()["results"][0]["match"]["matched_terms"] == ["Python"]
+    assert skill  # manual claim exists
+    assert client.post("/api/v1/jobs/search", json={"job_title": "  "}).status_code == 422
+
+
 def test_job_description_file_upload_txt_and_docx(app, tmp_path: Path):
     client = TestClient(app)
     _register(client, "upload4@example.test")

@@ -29,7 +29,7 @@ dev = ["pytest>=8", "openpyxl>=3.1", "httpx>=0.27,<1.0"]
 
 [tool.setuptools]
 package-dir = {"" = "packages"}
-packages = ["ocr_adapter", "persistence", "ingestion", "extraction", "matching"]
+packages = ["ocr_adapter", "persistence", "ingestion", "extraction", "matching", "jobsearch"]
 
 [tool.pytest.ini_options]
 pythonpath = ["packages", "apps", "tests"]

@@ -52,6 +52,7 @@ from persistence.repository import (
 )
 from persistence.account import delete_account, export_account_data
 from persistence.security import verify_password
+from jobsearch import search_web_jobs
 from persistence.jobs import (
     create_job as create_job_record,
     delete_job_record,
@@ -146,6 +147,12 @@ class ApplicationUpdateRequest(BaseModel):
 
 class AccountDeleteRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
+
+
+class JobSearchRequest(BaseModel):
+    job_title: str = Field(min_length=1, max_length=200)
+    location: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=20, ge=1, le=50)
 
 
 def _user_public(user: User) -> dict:
@@ -704,6 +711,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db.rollback()
             raise api_error(422, "INVALID_JOB_DESCRIPTION", str(exc)) from exc
         return JSONResponse({"job": job_detail(job)}, status_code=201)
+
+    @app.post("/api/v1/jobs/search")
+    def search_jobs(
+        payload: JobSearchRequest,
+        request: Request,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        settings_obj: Settings = request.app.state.settings
+        enforce_rate_limit(
+            request,
+            "search:jobs",
+            settings_obj.upload_rate_limit_per_minute,
+        )
+        if not payload.job_title.strip():
+            raise api_error(422, "INVALID_SEARCH_REQUEST", "job_title is required")
+        profile_data = profile_dict(db, user_id=user.id)
+        try:
+            return search_web_jobs(
+                payload.job_title,
+                profile_data,
+                location=payload.location,
+                limit=min(payload.limit, settings_obj.job_search_max_results),
+                timeout=settings_obj.job_search_timeout_seconds,
+                adzuna_app_id=settings_obj.adzuna_app_id,
+                adzuna_app_key=settings_obj.adzuna_app_key,
+                adzuna_country=settings_obj.adzuna_country,
+            )
+        except ValueError as exc:
+            raise api_error(422, "INVALID_SEARCH_REQUEST", str(exc)) from exc
 
     @app.post("/api/v1/jobs/upload", status_code=201)
     def create_job_from_file(

@@ -25,6 +25,10 @@
 7. For an application linked to a job description, the user can generate a
    deterministic cover letter grounded in reviewed profile claims and cited
    matched terms; gap terms are never claimed in the letter.
+8. From the reviewed profile and a job title (+ optional location), the user can
+   search public job APIs online (`POST /api/v1/jobs/search`); results are
+   ranked deterministically against the reviewed profile and link to original
+   listings. Optional Adzuna config extends search beyond remote job boards.
 
 ## 2. Grounding rules
 
@@ -44,6 +48,7 @@
 | `POST` | `/api/v1/jobs/{id}/analyze` | Recompute against the current reviewed profile |
 | `DELETE` | `/api/v1/jobs/{id}` | Delete owned job description |
 | `POST` | `/api/v1/jobs/upload` | Upload PDF/DOCX/TXT job description and analyze it |
+| `POST` | `/api/v1/jobs/search` | Search public job APIs by title and rank against reviewed profile |
 | `POST` | `/api/v1/applications` | Create a tracked application (optional job link) |
 | `GET` | `/api/v1/applications` | List owned applications |
 | `GET` | `/api/v1/applications/{id}` | Application detail incl. cover letter and citations |
@@ -61,4 +66,5 @@
 - JD file upload accepts TXT and DOCX (and rejects unsupported/empty files).
 - Application tracker enforces ownership, validates statuses, and persists linked jobs.
 - Grounded cover letter includes matched profile facts with claim citations and never includes gap terms.
+- Online job search queries public providers, handles provider failures with warnings, dedupes listings, and ranks them by matched reviewed terms.
 - All tests remain synthetic; no real CV/JD PII is committed.

@@ -12,6 +12,7 @@ packages/persistence/     SQLAlchemy models, auth/sessions, repository, review w
 packages/ingestion/       upload validation, local storage, Redis queue, job lifecycle, runner
 packages/extraction/      deterministic CV rules extractor, date parser, claim value validation
 packages/matching/        deterministic job-description matching against reviewed profile evidence
+packages/jobsearch/       public job-API search + CV-grounded ranking (Remotive, Jobicy, optional Adzuna)
 migrations/               Alembic schema migrations
 vendor/lumera/            unchanged Lumera source/tests snapshot + SHA-256 manifest
 infra/                    Docker image and Compose stack (API, worker, Postgres, Redis)
@@ -66,6 +67,7 @@ docker compose -f infra/docker-compose.yml up -d --build
 #   GET  /api/v1/profile/export         (download reviewed canonical JSON)
 #   POST /api/v1/profile/claims         (explicit manual entry)
 #   POST /api/v1/jobs                   (paste JD -> deterministic evidence-cited analysis)
+#   POST /api/v1/jobs/search            (job title + reviewed profile -> public job APIs)
 #   POST /api/v1/jobs/upload            (PDF/DOCX/TXT JD file -> extracted text + analysis)
 #   GET  /api/v1/jobs, GET /api/v1/jobs/{id}, POST /api/v1/jobs/{id}/analyze, DELETE /api/v1/jobs/{id}
 #   POST /api/v1/applications           (tracked application, optional linked job)
@@ -77,13 +79,17 @@ docker compose -f infra/docker-compose.yml up -d --build
 ```
 
 Phase 4 job matching compares a pasted or uploaded job description against only
-the reviewed canonical profile and returns cited matched terms plus gaps. It is
-deterministic term matching over an English/Persian skill lexicon and requirement
-tokens, not a semantic fit score. The application tracker stores status/applied
-date/notes, and cover letters are grounded templates using only reviewed profile
-facts and matched terms (gap terms are never claimed). See
-`docs/adr/0004-phase-4-job-matching.md`, `docs/adr/0005-phase-4-tracker-and-cover-letter.md`,
-and `docs/phase-4/scope.md`.
+the reviewed canonical profile and returns cited matched terms plus gaps. The
+"Find jobs online" flow queries public job APIs (Remotive + Jobicy by default;
+Adzuna when `ADZUNA_APP_ID`/`ADZUNA_APP_KEY` are configured) using the job
+title, then ranks listings against only the reviewed profile; CV/PII content is
+never sent to job APIs. It is deterministic term matching over an English/Persian
+skill lexicon and requirement tokens, not a semantic fit score. The application
+tracker stores status/applied date/notes, and cover letters are grounded
+templates using only reviewed profile facts and matched terms (gap terms are
+never claimed). See `docs/adr/0004-phase-4-job-matching.md`,
+`docs/adr/0005-phase-4-tracker-and-cover-letter.md`,
+`docs/adr/0007-phase-4-web-job-search.md`, and `docs/phase-4/scope.md`.
 
 Container tests:
 
