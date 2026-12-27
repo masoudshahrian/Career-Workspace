@@ -76,6 +76,7 @@ from persistence.applications import (
 from persistence.review import (
     ClaimReviewError,
     accept_claim,
+    accept_pending_claims,
     add_manual_claim,
     claim_dict,
     claim_queue_counts,
@@ -563,6 +564,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ClaimReviewError as exc:
             raise api_error(exc.status_code, exc.code, exc.message) from exc
         return {
+            "claims": [claim_dict(claim) for claim in claims],
+            "counts": claim_queue_counts(db, user_id=user.id),
+        }
+
+    @app.post("/api/v1/claims/accept-all")
+    def accept_all_pending_claims(
+        document_id: uuid.UUID | None = None,
+        section: str | None = None,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        try:
+            claims = accept_pending_claims(
+                db,
+                user_id=user.id,
+                document_id=document_id,
+                section=section,
+            )
+            db.commit()
+        except ClaimValidationError as exc:
+            db.rollback()
+            raise api_error(422, "INVALID_CLAIM_VALUE", str(exc)) from exc
+        except ClaimReviewError as exc:
+            db.rollback()
+            raise api_error(exc.status_code, exc.code, exc.message) from exc
+        return {
+            "accepted_count": len(claims),
             "claims": [claim_dict(claim) for claim in claims],
             "counts": claim_queue_counts(db, user_id=user.id),
         }

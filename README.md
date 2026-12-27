@@ -63,6 +63,7 @@ docker compose -f infra/docker-compose.yml up -d --build
 #   DELETE /api/v1/documents/{id}       (hard delete original + evidence)
 #   GET  /api/v1/claims?status=pending  (review queue; filters: status/section/document_id)
 #   POST /api/v1/claims/{id}/{accept,edit,reject,reset}
+#   POST /api/v1/claims/accept-all    (single final approval: accept all pending claims)
 #   GET  /api/v1/profile                (reviewed canonical profile only)
 #   GET  /api/v1/profile/export         (download reviewed canonical JSON)
 #   POST /api/v1/profile/claims         (explicit manual entry)

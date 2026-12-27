@@ -537,6 +537,36 @@ def accept_claim(
     return claim
 
 
+def accept_pending_claims(
+    session: Session,
+    *,
+    user_id: uuid.UUID,
+    document_id: uuid.UUID | None = None,
+    section: str | None = None,
+) -> list[ProfileClaim]:
+    """Accept every pending claim for the user in a single final approval."""
+
+    filters = _claim_filters(
+        user_id=user_id,
+        status="pending",
+        document_id=document_id,
+        section=section,
+    )
+    claims = list(
+        session.scalars(
+            select(ProfileClaim)
+            .join(CandidateProfile, CandidateProfile.id == ProfileClaim.profile_id)
+            .where(*filters)
+            .options(*_claim_load_options())
+            .order_by(ProfileClaim.created_at, ProfileClaim.id)
+            .with_for_update()
+        ).all()
+    )
+    for claim in claims:
+        accept_claim(session, claim, user_id=user_id)
+    return claims
+
+
 def edit_claim(
     session: Session,
     claim: ProfileClaim,
@@ -861,6 +891,7 @@ __all__ = [
     "ClaimReviewError",
     "REVIEW_STATUSES",
     "accept_claim",
+    "accept_pending_claims",
     "add_manual_claim",
     "apply_claim",
     "claim_dict",

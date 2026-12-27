@@ -509,6 +509,65 @@ def test_scalar_claim_supersede_semantics(app, settings, tmp_path):
     assert "claim.superseded" in actions
 
 
+def test_accept_all_pending_claims_accepts_entire_queue_in_one_action(app, settings, tmp_path):
+    client = TestClient(app)
+    _register(client, "approveall@example.test")
+    document_id, _status = _processed_document(client, settings, tmp_path)
+    claims = client.get("/api/v1/claims?limit=200").json()["claims"]
+    grouped = _claims_by_path(claims)
+    assert len(grouped["skill.entry"]) == 2
+    rejected_id = grouped["skill.entry"][0]["id"]
+    pending_ids = {claim["id"] for claim in claims if claim["id"] != rejected_id}
+
+    # A rejected claim is an explicit decision and must stay rejected.
+    rejected = client.post(f"/api/v1/claims/{rejected_id}/reject")
+    assert rejected.status_code == 200, rejected.text
+
+    response = client.post("/api/v1/claims/accept-all")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["accepted_count"] == len(pending_ids)
+    assert {claim["id"] for claim in body["claims"]} == pending_ids
+    assert all(claim["review_status"] == "accepted" for claim in body["claims"])
+    assert body["counts"]["pending"] == 0
+    assert body["counts"]["accepted"] == len(pending_ids)
+    assert body["counts"]["rejected"] == 1
+
+    profile = client.get("/api/v1/profile").json()
+    assert profile["pending_claims"] == 0
+    assert profile["profile"]["full_name"] == "Jane Example"
+    assert len(profile["experiences"]) == 1
+    assert len(profile["educations"]) == 1
+    assert len(profile["certifications"]) == 1
+    assert len(profile["skills"]) == 1
+    assert profile["field_sources"]["contact.full_name"]
+
+    # Empty queue is a safe no-op.
+    again = client.post("/api/v1/claims/accept-all")
+    assert again.status_code == 200, again.text
+    assert again.json()["accepted_count"] == 0
+
+    # Optional scoping by document/section still validates input.
+    bad_section = client.post("/api/v1/claims/accept-all?section=unknown")
+    assert bad_section.status_code == 422
+    assert bad_section.json()["detail"]["code"] == "INVALID_SECTION"
+
+    # Scoped approval on a second document accepts only that document's claims.
+    second_document_id, _status = _processed_document(client, settings, tmp_path)
+    second_claims = client.get(
+        f"/api/v1/claims?document_id={second_document_id}&limit=200"
+    ).json()["claims"]
+    assert len(second_claims) > 0 and all(c["review_status"] == "pending" for c in second_claims)
+    scoped = client.post(f"/api/v1/claims/accept-all?document_id={second_document_id}")
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json()["accepted_count"] == len(second_claims)
+    assert scoped.json()["counts"]["pending"] == 0
+
+    with Session(app.state.engine) as session:
+        actions = set(session.scalars(select(AuditEvent.action)).all())
+    assert "claim.accepted" in actions
+
+
 def test_document_delete_removes_claims_and_document_derived_canonical_data(app, settings, tmp_path):
     client = TestClient(app)
     _register(client, "cleanup@example.test")

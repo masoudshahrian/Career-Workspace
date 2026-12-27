@@ -107,6 +107,14 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
       <span id="queue-counts" class="hint"></span>
     </div>
     <div id="claims-list"></div>
+    <div id="final-approval" class="panel" style="margin-top:.75rem">
+      <h3>Final approval</h3>
+      <p class="hint">Approve the whole extracted resume at once. Every pending claim becomes accepted and is added to your reviewed profile; rejected claims stay rejected.</p>
+      <div class="row">
+        <button id="approve-all" type="button" class="primary">Approve all pending claims</button>
+        <span id="approve-all-msg" class="msg"></span>
+      </div>
+    </div>
   </section>
 
   <section id="manual-section">
@@ -825,6 +833,20 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
   $('filter-status').addEventListener('change', refreshQueue);
   $('filter-section').addEventListener('change', refreshQueue);
   $('refresh-queue').addEventListener('click', () => { refreshQueue(); refreshProfile(); });
+  $('approve-all').addEventListener('click', async () => {
+    const msg = $('approve-all-msg');
+    if (!confirm('Approve every pending claim? All pending claims will be accepted into your reviewed profile.')) return;
+    msg.className = 'msg';
+    msg.textContent = 'Approving...';
+    try {
+      const data = await api('/api/v1/claims/accept-all', {method: 'POST'});
+      msg.textContent = 'Approved ' + (data.accepted_count || 0) + ' pending claim(s).';
+      await Promise.all([refreshQueue(), refreshProfile()]);
+    } catch (error) {
+      msg.className = 'msg error';
+      msg.textContent = error.message;
+    }
+  });
 
   const manualField = $('manual-field'), manualJson = $('manual-json');
   function syncManualSkeleton(){

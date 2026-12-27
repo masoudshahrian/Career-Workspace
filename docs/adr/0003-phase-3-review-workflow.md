@@ -60,6 +60,11 @@ never be served as confirmed profile data.
    For scalar fields, accepting, editing, or manually adding a claim marks any
    other accepted/edited claim for the same field as `superseded` (audit action
    `claim.superseded`), so exactly one canonical claim supplies each scalar.
+   `POST /api/v1/claims/accept-all` is a single final-approval action: it
+   accepts every currently `pending` claim for the user (optionally scoped by
+   `document_id`/`section`) through the same `accept_claim` transition, so
+   each claim is audited and scalar supersede semantics still apply. Rejected
+   claims are not touched and stay rejected.
 
 7. **Extraction runs at the end of worker completion.**
    `complete_run` persists blocks and calls `store_extracted_claims` inside a
