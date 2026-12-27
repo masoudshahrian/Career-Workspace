@@ -254,6 +254,40 @@ _ALL_ALIAS_KEYS = frozenset(
     alias.lower() for term in _SKILL_TERMS for alias in term.aliases
 )
 
+
+def _normalized_alias(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value.strip().lower())
+    return re.sub(r"\s+", " ", normalized)
+
+
+def _build_alias_matchers() -> tuple[re.Pattern[str], dict[str, tuple[str, ...]], tuple[tuple[str, str], ...]]:
+    ascii_map: dict[str, list[str]] = {}
+    non_ascii: list[tuple[str, str]] = []
+    for term in _SKILL_TERMS:
+        for alias in term.aliases:
+            normalized = _normalized_alias(alias)
+            if not normalized:
+                continue
+            if re.search(r"[A-Za-z]", normalized):
+                keys = ascii_map.setdefault(normalized, [])
+                if term.key not in keys:
+                    keys.append(term.key)
+            else:
+                non_ascii.append((term.key, normalized))
+    alternatives = [
+        r"\s+".join(re.escape(part) for part in alias.split())
+        for alias in sorted(ascii_map, key=len, reverse=True)
+    ]
+    pattern = re.compile(
+        r"(?<![A-Za-z0-9+#])(?:" + "|".join(alternatives) + r")(?![A-Za-z0-9+#])",
+        re.IGNORECASE,
+    )
+    alias_map = {alias: tuple(keys) for alias, keys in ascii_map.items()}
+    return pattern, alias_map, tuple(non_ascii)
+
+
+_ALIAS_PATTERN, _ALIAS_TO_TERM_KEYS, _NON_ASCII_ALIASES = _build_alias_matchers()
+
 _SECTION_FIELDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("experiences", "experience.entry", ("title", "company", "location", "description")),
     ("educations", "education.entry", ("degree", "field_of_study", "institution", "location", "description")),
@@ -350,18 +384,28 @@ def extract_requirement_terms(raw_text: str) -> list[RequirementTerm]:
     normalized = text.lower()
     terms: list[RequirementTerm] = []
     seen: set[str] = set()
-
+    matched_keys: set[str] = set()
+    for match in _ALIAS_PATTERN.finditer(normalized):
+        matched_alias = re.sub(r"\s+", " ", match.group(0).strip().lower())
+        for key in _ALIAS_TO_TERM_KEYS.get(matched_alias, ()):
+            matched_keys.add(key)
+    if _NON_ASCII_ALIASES:
+        flat_normalized = re.sub(r"\s+", " ", normalized)
+        for key, alias in _NON_ASCII_ALIASES:
+            if alias in flat_normalized:
+                matched_keys.add(key)
     for term in _SKILL_TERMS:
-        if any(contains_alias(normalized, alias) for alias in term.aliases):
-            if term.key not in seen:
-                seen.add(term.key)
-                terms.append(term)
+        if term.key in matched_keys and term.key not in seen:
+            seen.add(term.key)
+            terms.append(term)
 
     requirement_text = "\n".join(_requirement_lines(text))
     for token in _generic_tokens(requirement_text):
         if token in seen:
             continue
-        if any(contains_alias(token, alias) for alias in _ALL_ALIAS_KEYS):
+        # Generic tokens are single tokens, so only single-token skill aliases
+        # can match them; avoid scanning every alias with a regex per token.
+        if token in _ALL_ALIAS_KEYS:
             continue
         seen.add(token)
         terms.append(

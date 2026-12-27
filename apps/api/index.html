@@ -837,23 +837,34 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     renderSearchResultCards(autoMatchResultsContainer, autoMatchResults, autoMatchMsg, 'No matching listings found for the queries derived from your reviewed profile.');
   }
 
+  function providerBreakdown(data){
+    const stats = data.provider_stats || {};
+    const parts = Object.keys(stats).map(name => {
+      const item = stats[name] || {};
+      if (item.status === 'error') return name + ' (failed)';
+      return name + ' ' + (item.fetched || 0);
+    });
+    return parts.length ? ' Sources: ' + parts.join(', ') + '.' : '';
+  }
+
   $('auto-match-btn').addEventListener('click', async () => {
     autoMatchMsg.className = 'msg';
-    autoMatchMsg.textContent = 'Deriving search queries from your reviewed profile and searching job APIs...';
+    autoMatchMsg.textContent = 'Deriving search queries from your reviewed profile and searching job sources...';
     autoMatchResultsContainer.replaceChildren();
     autoMatchResults = [];
     try {
       const data = await api('/api/v1/jobs/search-auto', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({limit: 20})
+        body: JSON.stringify({limit: 50})
       });
       autoMatchResults = data.results || [];
       renderAutoMatchResults();
       const queries = (data.queries || []).join(' | ');
       const providers = (data.providers_used || []).join(', ') || 'none';
-      let summary = 'Queries from your reviewed resume: ' + queries + '. Searched via ' + providers
-        + '; found ' + (data.total_found || 0) + ' listings, showing top ' + autoMatchResults.length + '.';
+      let summary = 'Queries from your reviewed resume: ' + queries + '. Results from ' + providers
+        + '; found ' + (data.total_found || 0) + ' relevant listings, showing top ' + autoMatchResults.length + '.';
+      summary += providerBreakdown(data);
       if (data.warnings && data.warnings.length) summary += ' Warnings: ' + data.warnings.join(', ') + '.';
       if (data.pending_claims) summary += ' ' + data.pending_claims + ' pending claims were not used for automatic matching.';
       autoMatchMsg.textContent = summary;
@@ -878,11 +889,12 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
       const data = await api('/api/v1/jobs/search', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({job_title: title, location: $('job-search-location').value || null, limit: 20})
+        body: JSON.stringify({job_title: title, location: $('job-search-location').value || null, limit: 50})
       });
       const providers = (data.providers_used || []).join(', ') || 'none';
-      let summary = 'Found ' + (data.total_found || 0) + ' listings via ' + providers
+      let summary = 'Found ' + (data.total_found || 0) + ' relevant listings via ' + providers
         + '; showing top ' + (data.results || []).length + '.';
+      summary += providerBreakdown(data);
       if (data.warnings && data.warnings.length) summary += ' Warnings: ' + data.warnings.join(', ') + '.';
       if (data.pending_claims) summary += ' ' + data.pending_claims + ' pending claims were not used for ranking.';
       jobSearchMsg.textContent = summary;

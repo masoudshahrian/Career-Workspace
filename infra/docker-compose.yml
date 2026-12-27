@@ -36,6 +36,12 @@ services:
       REDIS_URL: redis://redis:6379/0
       STORAGE_DIR: /data/storage
       PYTHONPATH: /app/packages:/app/apps
+      JOB_SEARCH_TIMEOUT_SECONDS: ${JOB_SEARCH_TIMEOUT_SECONDS:-15}
+      JOB_SEARCH_MAX_RESULTS: ${JOB_SEARCH_MAX_RESULTS:-50}
+      ADZUNA_APP_ID: ${ADZUNA_APP_ID:-}
+      ADZUNA_APP_KEY: ${ADZUNA_APP_KEY:-}
+      ADZUNA_COUNTRY: ${ADZUNA_COUNTRY:-gb}
+      RAPIDAPI_KEY: ${RAPIDAPI_KEY:-}
     ports:
       - "8000:8000"
     volumes:

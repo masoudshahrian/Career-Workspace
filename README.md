@@ -82,10 +82,14 @@ docker compose -f infra/docker-compose.yml up -d --build
 
 Phase 4 job matching compares a pasted or uploaded job description against only
 the reviewed canonical profile and returns cited matched terms plus gaps. The
-"Find jobs online" flow queries public job APIs (Remotive + Jobicy by default;
-Adzuna when `ADZUNA_APP_ID`/`ADZUNA_APP_KEY` are configured) using the job
-title, then ranks listings against only the reviewed profile; CV/PII content is
-never sent to job APIs. It is deterministic term matching over an English/Persian
+"Find jobs online" flow queries public job APIs (Remotive, Jobicy, RemoteOK,
+Arbeitnow, Working Nomads, Himalayas, We Work Remotely, and JobTech Dev by
+default; Adzuna when `ADZUNA_APP_ID`/`ADZUNA_APP_KEY` are configured and JSearch
+/ Google for Jobs when `RAPIDAPI_KEY` is configured) using the job title or
+queries derived from the reviewed profile (headline, skills, experience
+titles), then ranks listings against only the reviewed profile; CV/PII content
+is never sent to job APIs. Auto-match returns up to 50 relevant listings with
+per-provider stats. It is deterministic term matching over an English/Persian
 skill lexicon and requirement tokens, not a semantic fit score. The application
 tracker stores status/applied date/notes, and cover letters are grounded
 templates using only reviewed profile facts and matched terms (gap terms are

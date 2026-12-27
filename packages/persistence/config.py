@@ -58,11 +58,12 @@ class Settings:
     auth_rate_limit_per_minute: int = 30
     upload_rate_limit_per_minute: int = 60
     retention_days: int = 365
-    job_search_timeout_seconds: float = 12.0
-    job_search_max_results: int = 20
+    job_search_timeout_seconds: float = 15.0
+    job_search_max_results: int = 50
     adzuna_app_id: str | None = None
     adzuna_app_key: str | None = None
     adzuna_country: str = "gb"
+    rapidapi_key: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -101,4 +102,5 @@ class Settings:
             adzuna_app_id=os.environ.get("ADZUNA_APP_ID") or None,
             adzuna_app_key=os.environ.get("ADZUNA_APP_KEY") or None,
             adzuna_country=os.environ.get("ADZUNA_COUNTRY", cls.adzuna_country) or "gb",
+            rapidapi_key=os.environ.get("RAPIDAPI_KEY") or None,
         )

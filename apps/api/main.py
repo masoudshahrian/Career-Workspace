@@ -777,6 +777,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 adzuna_app_id=settings_obj.adzuna_app_id,
                 adzuna_app_key=settings_obj.adzuna_app_key,
                 adzuna_country=settings_obj.adzuna_country,
+                rapidapi_key=settings_obj.rapidapi_key,
             )
         except ValueError as exc:
             raise api_error(422, "INVALID_SEARCH_REQUEST", str(exc)) from exc
@@ -805,6 +806,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 adzuna_app_id=settings_obj.adzuna_app_id,
                 adzuna_app_key=settings_obj.adzuna_app_key,
                 adzuna_country=settings_obj.adzuna_country,
+                rapidapi_key=settings_obj.rapidapi_key,
             )
         except ValueError as exc:
             raise api_error(422, "PROFILE_NOT_READY", str(exc)) from exc

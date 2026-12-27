@@ -14,15 +14,23 @@ keeps ranking deterministic and grounded in the reviewed profile.
 ## Decisions
 
 1. **Public providers, no scraping.**
-   - Remotive (`remotive.com/api/remote-jobs`) and Jobicy
-     (`jobicy.com/api/v2/remote-jobs`) are enabled without keys for remote jobs.
+   - Keyless providers enabled by default: Remotive, Jobicy, RemoteOK,
+     Arbeitnow, Working Nomads, Himalayas, We Work Remotely, and JobTech Dev
+     (Sweden's public employment API).
    - Adzuna is added when `ADZUNA_APP_ID` + `ADZUNA_APP_KEY` are configured
      (`ADZUNA_COUNTRY`, default `gb`), giving broader country-specific search
      with optional `location`.
-   - Requests use a fixed timeout (`JOB_SEARCH_TIMEOUT_SECONDS`, default 12 s),
-     bounded result count (`JOB_SEARCH_MAX_RESULTS`, default 20), and run the
+   - JSearch (Google for Jobs via RapidAPI) is added when `RAPIDAPI_KEY` is
+     configured, adding a wide international aggregator index.
+   - Broad feeds (no server-side query support) are fetched once per search and
+     filtered locally against every derived query. Remotive's public feed ignores
+     its `search` parameter, so it is also fetched once; Jobicy, JobTech, Adzuna,
+     and JSearch are called once per query. Responses request gzip compression.
+   - Requests use a fixed timeout (`JOB_SEARCH_TIMEOUT_SECONDS`, default 15 s),
+     bounded result count (`JOB_SEARCH_MAX_RESULTS`, default 50), and run the
      providers concurrently. Provider failures are reported as warnings and do
-     not fail the whole search.
+     not fail the whole search; `provider_stats` returns per-provider fetched
+     count/status.
 
 2. **Ranking is deterministic and profile-grounded.**
    Each listing's title/tags/description is analyzed with the existing
@@ -42,14 +50,17 @@ keeps ranking deterministic and grounded in the reviewed profile.
    the application tracker link so analysis, application, and grounded cover
    letter all proceed against the selected job. Saved job cards also support
    selecting, and the selection is restored for the browser session.
-   `POST /api/v1/jobs/search-auto` derives up to three queries from the
-   reviewed profile (headline, experience titles, then skills to fill the
-   remaining slots),
-   searches providers for each query concurrently, dedupes and ranks the
-   merged listings against the reviewed profile, and returns the queries used
-   in the response. The Job description matching UI's "Auto-match jobs from my
-   resume" action calls this endpoint, displays the ranked listings, and
-   automatically saves and analyzes the top match.
+   `POST /api/v1/jobs/search-auto` derives up to four distinct queries from
+   the reviewed profile (headline first when present, then skills, then
+   experience titles; token-equivalent queries are skipped), searches
+   providers for each query concurrently, filters broad-feed jobs for query
+   relevance, dedupes by URL and normalized title+company, ranks the merged
+   listings against the reviewed profile, attaches `matched_queries` and
+   `provider_stats`, and returns the queries used in the response. The Job
+   description matching UI's "Auto-match jobs from my resume" action calls
+   this endpoint, displays the ranked listings, and automatically saves and
+   analyzes the top match. Listing descriptions are stored up to 8000
+   characters.
 
 4. **Privacy and compliance.**
    Only the job title/location/keywords leave the server to the job APIs; CV
@@ -59,8 +70,13 @@ keeps ranking deterministic and grounded in the reviewed profile.
 
 ## Consequences / limits
 
-- Free providers cover remote roles; local on-site coverage depends on
-  configuring Adzuna or adding another provider.
+- Keyless providers are remote-heavy plus two regional boards (Arbeitnow:
+  Germany/Europe, JobTech Dev: Sweden); broad worldwide/local on-site coverage
+  depends on configuring Adzuna and/or JSearch (Google for Jobs). CareerPilot
+  does not scrape LinkedIn/Indeed or other sites that prohibit it.
+- Search fan-out is bounded (four queries, concurrent providers, gzip) so a
+  search stays responsive; slow or failing providers are reported as warnings
+  rather than blocking good results.
 - Coverage percentage is term coverage, not a hiring probability or semantic
   fit guarantee.
 - External APIs may change or rate-limit; provider warnings are surfaced and
