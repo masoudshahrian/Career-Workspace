@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from jobsearch import RawJob, rank_listings, search_web_jobs
+from jobsearch import (
+    RawJob,
+    profile_queries,
+    rank_listings,
+    search_web_jobs,
+    search_web_jobs_for_profile,
+)
 from jobsearch import web
 from jobsearch.web import profile_keywords
 
@@ -39,6 +45,95 @@ def test_profile_keywords_reads_only_reviewed_skills() -> None:
     assert profile_keywords({"skills": [], "pending_claims": 5}) == []
 
 
+def test_profile_queries_uses_headline_experience_titles_then_skills() -> None:
+    profile = _profile()
+    profile["profile"]["headline"] = "Backend Engineer"
+    profile["experiences"] = [
+        {"title": "Senior Backend Engineer"},
+        {"title": "backend engineer"},
+        {"title": "Platform Developer"},
+        {"title": "Fourth Title"},
+    ]
+    assert profile_queries(profile) == [
+        "Backend Engineer",
+        "Fourth Title",
+        "Platform Developer",
+    ]
+    # Without headline/experience, top skills become the fallback queries.
+    skills_only = _profile()
+    skills_only["profile"]["headline"] = None
+    assert profile_queries(skills_only) == ["Python", "Docker"]
+    assert profile_queries({"profile": {}, "skills": [], "experiences": []}) == []
+
+
+def test_search_web_jobs_for_profile_merges_queries_and_dedupes(monkeypatch) -> None:
+    profile = _profile()
+    profile["profile"]["headline"] = "Backend Engineer"
+    captured: list[str] = []
+
+    def fake_search(title, profile_data, **kwargs):
+        captured.append(title)
+        if title == "Backend Engineer":
+            return {
+                "providers_used": ["remotive"],
+                "warnings": ["jobicy unavailable"],
+                "results": [
+                    {
+                        "url": "https://example.test/a",
+                        "title": "Backend Engineer",
+                        "company": "Example Co",
+                        "match": {"matched_count": 2, "coverage_percent": 50.0, "gap_count": 1},
+                    },
+                    {
+                        "url": "https://example.test/shared",
+                        "title": "Platform Engineer",
+                        "company": "Other Co",
+                        "match": {"matched_count": 1, "coverage_percent": 25.0, "gap_count": 2},
+                    },
+                ],
+            }
+        return {
+            "providers_used": ["jobicy"],
+            "warnings": [],
+            "results": [
+                {
+                    "url": "https://example.test/shared",
+                    "title": "Platform Engineer",
+                    "company": "Other Co",
+                    "match": {"matched_count": 1, "coverage_percent": 25.0, "gap_count": 2},
+                },
+                {
+                    "url": "https://example.test/b",
+                    "title": "Python Developer",
+                    "company": "Best Co",
+                    "match": {"matched_count": 3, "coverage_percent": 75.0, "gap_count": 0},
+                },
+            ],
+        }
+
+    monkeypatch.setattr(web, "search_web_jobs", fake_search)
+    result = search_web_jobs_for_profile(profile, limit=5, timeout=1.0)
+    assert sorted(captured) == sorted(["Backend Engineer", "Python", "Docker"])
+    assert result["queries"] == ["Backend Engineer", "Python", "Docker"]
+    assert result["providers_used"] == ["remotive", "jobicy"]
+    assert "jobicy unavailable" in result["warnings"]
+    assert result["total_found"] == 3
+    assert [item["url"] for item in result["results"]] == [
+        "https://example.test/b",
+        "https://example.test/a",
+        "https://example.test/shared",
+    ]
+
+
+def test_search_web_jobs_for_profile_requires_reviewed_profile_queries() -> None:
+    try:
+        search_web_jobs_for_profile({"profile": {}, "skills": [], "experiences": []})
+    except ValueError as exc:
+        assert "headline" in str(exc)
+    else:
+        raise AssertionError("expected ValueError for an empty reviewed profile")
+
+
 def test_rank_listings_scores_matches_and_orders_results() -> None:
     jobs = [
         RawJob(
@@ -70,6 +165,7 @@ def test_rank_listings_scores_matches_and_orders_results() -> None:
     assert "Docker" in ranked[0]["match"]["matched_terms"]
     assert ranked[0]["match"]["matched_count"] > ranked[1]["match"]["matched_count"]
     assert ranked[0]["url"] == "https://example.test/job1"
+    assert ranked[0]["description"] == "Build Python and Docker services."
 
 
 def test_provider_parsers_map_payloads(monkeypatch) -> None:

@@ -40,6 +40,9 @@ def job_summary(job: JobDescription) -> dict:
         "id": str(job.id),
         "title": job.title,
         "company": job.company,
+        "location": job.location,
+        "source": job.source,
+        "source_url": job.source_url,
         "created_at": _iso(job.created_at),
         "updated_at": _iso(job.updated_at),
         **_analysis_summary(job.analysis),
@@ -86,6 +89,11 @@ def _analyze_for_user(session: Session, *, user_id: uuid.UUID, raw_text: str) ->
     return analyze_job_description(raw_text, profile_data)
 
 
+def _clean_optional(value: str | None, max_length: int) -> str | None:
+    cleaned = (value or "").strip()
+    return cleaned[:max_length] or None
+
+
 def create_job(
     session: Session,
     *,
@@ -93,16 +101,27 @@ def create_job(
     title: str | None,
     company: str | None,
     raw_text: str,
+    location: str | None = None,
+    source: str | None = None,
+    source_url: str | None = None,
 ) -> JobDescription:
     text = raw_text.strip()
     if not text:
         raise ValueError("Job description text must not be empty")
+    location_value = _clean_optional(location, 200)
+    source_value = _clean_optional(source, 64)
+    url_value = _clean_optional(source_url, 2048)
+    if url_value and not url_value.lower().startswith(("http://", "https://")):
+        raise ValueError("source_url must be an http(s) URL")
     profile = get_or_create_profile(session, user_id)
     analysis = _analyze_for_user(session, user_id=user_id, raw_text=text)
     job = JobDescription(
         profile_id=profile.id,
         title=(title or "").strip()[:200] or None,
         company=(company or "").strip()[:200] or None,
+        location=location_value,
+        source=source_value,
+        source_url=url_value,
         raw_text=text,
         analysis=analysis,
     )
@@ -120,6 +139,9 @@ def create_job(
             "profile_id": str(profile.id),
             "title": job.title,
             "company": job.company,
+            "location": job.location,
+            "source": job.source,
+            "source_url": job.source_url,
             **_analysis_summary(analysis),
         },
     )

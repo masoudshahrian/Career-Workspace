@@ -52,7 +52,7 @@ from persistence.repository import (
 )
 from persistence.account import delete_account, export_account_data
 from persistence.security import verify_password
-from jobsearch import search_web_jobs
+from jobsearch import search_web_jobs, search_web_jobs_for_profile
 from persistence.jobs import (
     create_job as create_job_record,
     delete_job_record,
@@ -126,6 +126,9 @@ class ManualClaimRequest(BaseModel):
 class JobDescriptionRequest(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     company: str | None = Field(default=None, max_length=200)
+    location: str | None = Field(default=None, max_length=200)
+    source: str | None = Field(default=None, max_length=64)
+    source_url: str | None = Field(default=None, max_length=2048)
     text: str = Field(min_length=1, max_length=100_000)
 
 
@@ -152,6 +155,11 @@ class AccountDeleteRequest(BaseModel):
 
 class JobSearchRequest(BaseModel):
     job_title: str = Field(min_length=1, max_length=200)
+    location: str | None = Field(default=None, max_length=200)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class JobAutoSearchRequest(BaseModel):
     location: str | None = Field(default=None, max_length=200)
     limit: int = Field(default=20, ge=1, le=50)
 
@@ -733,6 +741,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 title=payload.title,
                 company=payload.company,
                 raw_text=payload.text,
+                location=payload.location,
+                source=payload.source,
+                source_url=payload.source_url,
             )
             db.commit()
         except ValueError as exc:
@@ -769,6 +780,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         except ValueError as exc:
             raise api_error(422, "INVALID_SEARCH_REQUEST", str(exc)) from exc
+
+    @app.post("/api/v1/jobs/search-auto")
+    def search_jobs_auto(
+        request: Request,
+        payload: JobAutoSearchRequest | None = None,
+        user: User = Depends(get_current_user),
+        db: Session = Depends(get_db),
+    ) -> dict:
+        settings_obj: Settings = request.app.state.settings
+        enforce_rate_limit(
+            request,
+            "search:jobs:auto",
+            settings_obj.upload_rate_limit_per_minute,
+        )
+        profile_data = profile_dict(db, user_id=user.id)
+        options = payload or JobAutoSearchRequest()
+        try:
+            return search_web_jobs_for_profile(
+                profile_data,
+                location=options.location,
+                limit=min(options.limit, settings_obj.job_search_max_results),
+                timeout=settings_obj.job_search_timeout_seconds,
+                adzuna_app_id=settings_obj.adzuna_app_id,
+                adzuna_app_key=settings_obj.adzuna_app_key,
+                adzuna_country=settings_obj.adzuna_country,
+            )
+        except ValueError as exc:
+            raise api_error(422, "PROFILE_NOT_READY", str(exc)) from exc
 
     @app.post("/api/v1/jobs/upload", status_code=201)
     def create_job_from_file(

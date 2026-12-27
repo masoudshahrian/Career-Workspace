@@ -149,11 +149,21 @@ def test_job_matching_citations_gaps_export_refresh_delete_and_ownership(app):
     )
     created = alice.post(
         "/api/v1/jobs",
-        json={"title": "Backend Engineer", "company": "Example Corp", "text": jd_text},
+        json={
+            "title": "Backend Engineer",
+            "company": "Example Corp",
+            "location": "Remote",
+            "source": "remotive",
+            "source_url": "https://example.test/jobs/backend",
+            "text": jd_text,
+        },
     )
     assert created.status_code == 201, created.text
     job = created.json()["job"]
     job_id = job["id"]
+    assert job["location"] == "Remote"
+    assert job["source"] == "remotive"
+    assert job["source_url"] == "https://example.test/jobs/backend"
     analysis = job["analysis"]
     assert analysis["matched_count"] >= 3
     assert analysis["gap_count"] >= 2
@@ -177,6 +187,9 @@ def test_job_matching_citations_gaps_export_refresh_delete_and_ownership(app):
     assert listed.status_code == 200
     assert len(listed.json()["jobs"]) == 1
     assert listed.json()["jobs"][0]["id"] == job_id
+    assert listed.json()["jobs"][0]["location"] == "Remote"
+    assert listed.json()["jobs"][0]["source"] == "remotive"
+    assert listed.json()["jobs"][0]["source_url"] == "https://example.test/jobs/backend"
     detail = alice.get(f"/api/v1/jobs/{job_id}")
     assert detail.status_code == 200
     assert detail.json()["job"]["raw_text"] == jd_text.strip()
@@ -224,6 +237,12 @@ def test_job_description_validation_and_whitespace_rejection(app):
     whitespace = client.post("/api/v1/jobs", json={"text": "   \n\t  "})
     assert whitespace.status_code == 422
     assert whitespace.json()["detail"]["code"] == "INVALID_JOB_DESCRIPTION"
+    bad_url = client.post(
+        "/api/v1/jobs",
+        json={"text": "Python role", "source_url": "javascript:alert(1)"},
+    )
+    assert bad_url.status_code == 422
+    assert bad_url.json()["detail"]["code"] == "INVALID_JOB_DESCRIPTION"
     missing = client.get(f"/api/v1/jobs/{uuid.uuid4()}")
     assert missing.status_code == 404
     assert missing.json()["detail"]["code"] == "JOB_NOT_FOUND"
@@ -282,6 +301,72 @@ def test_job_search_endpoint_uses_reviewed_profile(app, monkeypatch):
     assert response.json()["results"][0]["match"]["matched_terms"] == ["Python"]
     assert skill  # manual claim exists
     assert client.post("/api/v1/jobs/search", json={"job_title": "  "}).status_code == 422
+
+
+def test_auto_job_search_endpoint_uses_reviewed_profile_queries(app, monkeypatch):
+    import api.main as api_main
+
+    client = TestClient(app)
+    _register(client, "jobautosearch@example.test")
+
+    # No reviewed profile data yet -> clear 422 before any external call.
+    not_ready = client.post("/api/v1/jobs/search-auto", json={})
+    assert not_ready.status_code == 422
+    assert not_ready.json()["detail"]["code"] == "PROFILE_NOT_READY"
+
+    _manual_skill(client, "Python")
+    headline = client.post(
+        "/api/v1/profile/claims",
+        json={"field_path": "profile.headline", "normalized_value": {"value": "Backend Engineer"}},
+    )
+    assert headline.status_code == 201, headline.text
+    from jobsearch import profile_queries
+
+    captured = {}
+
+    def fake_search_for_profile(profile_data, **kwargs):
+        captured["queries"] = profile_queries(profile_data)
+        captured["skills"] = {row["name"] for row in profile_data["skills"]}
+        return {
+            "queries": captured["queries"],
+            "query": {"job_title": captured["queries"][0], "location": None, "profile_keywords": ["python"]},
+            "providers_used": ["fake"],
+            "warnings": [],
+            "total_found": 1,
+            "results": [
+                {
+                    "source": "fake",
+                    "external_id": "auto-1",
+                    "title": "Backend Engineer",
+                    "company": "Example Co",
+                    "location": "Remote",
+                    "remote": True,
+                    "url": "https://example.test/auto1",
+                    "tags": ["Python"],
+                    "published_at": None,
+                    "snippet": "Python backend role",
+                    "description": "Python backend role with APIs.",
+                    "match": {
+                        "matched_terms": ["Python"],
+                        "gap_terms": [],
+                        "matched_count": 1,
+                        "gap_count": 0,
+                        "coverage_percent": 100.0,
+                    },
+                }
+            ],
+            "profile_row_version": profile_data["profile"]["row_version"],
+            "pending_claims": profile_data["pending_claims"],
+        }
+
+    monkeypatch.setattr(api_main, "search_web_jobs_for_profile", fake_search_for_profile)
+    response = client.post("/api/v1/jobs/search-auto", json={"limit": 5})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert captured["queries"] == ["Backend Engineer", "Python"]
+    assert captured["skills"] == {"Python"}
+    assert body["queries"] == ["Backend Engineer", "Python"]
+    assert body["results"][0]["description"] == "Python backend role with APIs."
 
 
 def test_job_description_file_upload_txt_and_docx(app, tmp_path: Path):

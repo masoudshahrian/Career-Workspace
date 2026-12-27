@@ -34,7 +34,22 @@ keeps ranking deterministic and grounded in the reviewed profile.
 3. **API and UI.**
    `POST /api/v1/jobs/search` accepts job title, optional location and limit.
    The UI adds a "Find jobs online" form and result cards with external links,
-   matched terms, and gaps. Search is rate-limited per client IP.
+   matched terms, and gaps. Search is rate-limited per client IP. Search
+   results include the listing description and each card has a "Select this
+   job" action that saves the listing as a job description (with optional
+   `location`, `source`, and validated http(s) `source_url` metadata), selects
+   it as the active job in the UI, renders its matching analysis, and prefills
+   the application tracker link so analysis, application, and grounded cover
+   letter all proceed against the selected job. Saved job cards also support
+   selecting, and the selection is restored for the browser session.
+   `POST /api/v1/jobs/search-auto` derives up to three queries from the
+   reviewed profile (headline, experience titles, then skills to fill the
+   remaining slots),
+   searches providers for each query concurrently, dedupes and ranks the
+   merged listings against the reviewed profile, and returns the queries used
+   in the response. The Job description matching UI's "Auto-match jobs from my
+   resume" action calls this endpoint, displays the ranked listings, and
+   automatically saves and analyzes the top match.
 
 4. **Privacy and compliance.**
    Only the job title/location/keywords leave the server to the job APIs; CV

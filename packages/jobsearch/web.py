@@ -199,6 +199,36 @@ def profile_keywords(profile_data: dict[str, Any]) -> list[str]:
     return keywords[:8]
 
 
+def profile_queries(profile_data: dict[str, Any]) -> list[str]:
+    """Derive up to three job-search queries from the reviewed profile only."""
+
+    profile = profile_data.get("profile") or {}
+    candidates: list[str] = []
+    headline = str(profile.get("headline") or "").strip()
+    if headline:
+        candidates.append(headline)
+    for row in reversed(profile_data.get("experiences") or []):
+        title = str(row.get("title") or "").strip()
+        if title:
+            candidates.append(title)
+    for row in profile_data.get("skills") or []:
+        name = str(row.get("name") or "").strip()
+        if name:
+            candidates.append(name)
+    queries: list[str] = []
+    seen: set[str] = set()
+    for value in candidates:
+        cleaned = re.sub(r"\s+", " ", value)[:120].strip()
+        key = cleaned.casefold()
+        if not cleaned or key in seen:
+            continue
+        seen.add(key)
+        queries.append(cleaned)
+        if len(queries) >= 3:
+            break
+    return queries
+
+
 def _dedupe(jobs: list[RawJob]) -> list[RawJob]:
     seen: set[tuple[str, str]] = set()
     result: list[RawJob] = []
@@ -246,6 +276,7 @@ def rank_listings(
             "tags": list(job.tags[:10]),
             "published_at": job.published_at,
             "snippet": job.description[:420],
+            "description": job.description,
             "match": {
                 "matched_terms": matched_terms[:10],
                 "gap_terms": gap_terms[:5],
@@ -330,12 +361,103 @@ def search_web_jobs(
     }
 
 
+def search_web_jobs_for_profile(
+    profile_data: dict[str, Any],
+    *,
+    location: str | None = None,
+    limit: int = 20,
+    timeout: float = 12.0,
+    adzuna_app_id: str | None = None,
+    adzuna_app_key: str | None = None,
+    adzuna_country: str = "gb",
+) -> dict[str, Any]:
+    """Search public job APIs using queries derived from the reviewed profile."""
+
+    queries = profile_queries(profile_data)
+    if not queries:
+        raise ValueError(
+            "Add or approve a headline, experience title, or skill before automatic job matching"
+        )
+    limit = max(1, min(int(limit), 50))
+    providers_used: list[str] = []
+    warnings: list[str] = []
+    per_query: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=min(3, len(queries))) as pool:
+        futures = [
+            pool.submit(
+                search_web_jobs,
+                query,
+                profile_data,
+                location=location,
+                limit=limit,
+                timeout=timeout,
+                adzuna_app_id=adzuna_app_id,
+                adzuna_app_key=adzuna_app_key,
+                adzuna_country=adzuna_country,
+            )
+            for query in queries
+        ]
+        for query, future in zip(queries, futures):
+            try:
+                per_query.append(future.result())
+            except (URLError, TimeoutError, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+                warnings.append(f"search failed for {query}: {exc}")
+
+    merged: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    seen_keys: set[tuple[str, str]] = set()
+    for result in per_query:
+        for name in result.get("providers_used", []):
+            if name not in providers_used:
+                providers_used.append(name)
+        for warning in result.get("warnings", []):
+            if warning not in warnings:
+                warnings.append(warning)
+        for item in result.get("results", []):
+            url_key = str(item.get("url") or "").strip().lower()
+            title_key = (
+                str(item.get("title") or "").strip().lower(),
+                str(item.get("company") or "").strip().lower(),
+            )
+            if url_key and url_key in seen_urls:
+                continue
+            if title_key != ("", "") and title_key in seen_keys:
+                continue
+            if url_key:
+                seen_urls.add(url_key)
+            seen_keys.add(title_key)
+            merged.append(item)
+    merged.sort(
+        key=lambda item: (
+            -int((item.get("match") or {}).get("matched_count", 0)),
+            -float((item.get("match") or {}).get("coverage_percent", 0.0)),
+            int((item.get("match") or {}).get("gap_count", 0)),
+        )
+    )
+    return {
+        "queries": queries,
+        "query": {
+            "job_title": queries[0],
+            "location": (location or "").strip() or None,
+            "profile_keywords": profile_keywords(profile_data),
+        },
+        "providers_used": providers_used,
+        "warnings": warnings,
+        "total_found": len(merged),
+        "results": merged[:limit],
+        "profile_row_version": (profile_data.get("profile") or {}).get("row_version"),
+        "pending_claims": int(profile_data.get("pending_claims") or 0),
+    }
+
+
 __all__ = [
     "RawJob",
     "fetch_adzuna",
     "fetch_jobicy",
     "fetch_remotive",
     "profile_keywords",
+    "profile_queries",
     "rank_listings",
     "search_web_jobs",
+    "search_web_jobs_for_profile",
 ]

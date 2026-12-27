@@ -77,6 +77,11 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     </table>
   </section>
 
+  <section id="selected-job-section" hidden>
+    <h2>Selected job</h2>
+    <div id="selected-job-panel"></div>
+  </section>
+
   <section id="review-section">
     <h2>Review queue</h2>
     <div class="row">
@@ -162,7 +167,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
 
   <section id="job-search-section">
     <h2>Find jobs online</h2>
-    <p class="hint">Enter a job title and CareerPilot searches public job APIs, then ranks results against only your reviewed canonical profile. Every listing links to its original source.</p>
+    <p class="hint">Enter a job title and CareerPilot searches public job APIs, then ranks results against only your reviewed canonical profile. Every listing links to its original source. For one-click matching without typing a title, use Auto-match in Job description matching below.</p>
     <form id="job-search-form">
       <div class="row">
         <input id="job-search-title" type="text" maxlength="200" placeholder="Job title (e.g. Backend Engineer)" required>
@@ -176,6 +181,16 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
 
   <section id="jobs-section">
     <h2>Job description matching</h2>
+    <div id="auto-match-panel" class="panel" style="margin-bottom:.75rem">
+      <h3>Automatic matching from your reviewed resume</h3>
+      <p class="hint">No job description needed: CareerPilot derives search queries from your reviewed headline, experience titles, and skills, searches public job APIs, ranks the listings against your reviewed profile, and automatically saves and analyzes the best match. Pending/rejected claims are never used.</p>
+      <div class="row">
+        <button id="auto-match-btn" type="button" class="primary">Auto-match jobs from my resume</button>
+        <span id="auto-match-msg" class="msg"></span>
+      </div>
+      <div id="auto-match-results"></div>
+    </div>
+    <h3>Or match a specific job description</h3>
     <p class="hint">Paste a job description to compare its terms against only your reviewed canonical profile. Every match cites the reviewed profile claim; pending/rejected claims are never used.</p>
     <form id="job-form">
       <div class="row">
@@ -202,7 +217,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
 
   <section id="applications-section">
     <h2>Application tracker</h2>
-    <p class="hint">Track application status and generate a cover letter grounded strictly in your reviewed profile and the linked job description.</p>
+    <p class="hint">Selecting a job from "Find jobs online" or the saved job descriptions fills this form and links the new application to that job. Track application status and generate a cover letter grounded strictly in your reviewed profile and the linked job description.</p>
     <form id="application-form">
       <div class="row">
         <select id="application-job"><option value="">No linked job</option></select>
@@ -237,7 +252,11 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
   const jobsList = $('jobs-list'), jobResult = $('job-result'), jobMsg = $('job-msg');
   const applicationsList = $('applications-list'), applicationDetail = $('application-detail'), applicationMsg = $('application-msg');
   const jobSearchResults = $('job-search-results'), jobSearchMsg = $('job-search-msg');
+  const autoMatchMsg = $('auto-match-msg'), autoMatchResultsContainer = $('auto-match-results');
   let authMode = 'login';
+  let selectedJobId = null, selectedJobDetail = null, jobsCache = [], lastSearchResults = [], autoMatchResults = [];
+  try { selectedJobId = sessionStorage.getItem('careerpilot.selectedJobId') || null; }
+  catch (_err) { selectedJobId = null; }
 
   const manualSkeletons = {
     'contact.full_name': {value: 'Full Name'},
@@ -568,6 +587,10 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
         try {
           const data = await api('/api/v1/jobs/' + job.id + '/analyze', {method: 'POST'});
           renderJobAnalysis(data.job);
+          if (job.id === selectedJobId) {
+            selectedJobDetail = data.job;
+            updateSelectedJobUI();
+          }
           await refreshJobs();
         } catch (error) { alert(error.message); }
       })
@@ -575,34 +598,119 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     jobResult.appendChild(actions);
   }
 
+  function updateSelectedJobUI(){
+    const section = $('selected-job-section'), panel = $('selected-job-panel');
+    if (!selectedJobDetail) {
+      section.hidden = true;
+      panel.replaceChildren();
+      return;
+    }
+    const job = selectedJobDetail;
+    section.hidden = false;
+    const row = el('div', {className: 'row'}, [
+      el('strong', {text: job.title || 'Untitled role'}),
+      job.company ? el('span', {className: 'hint', text: job.company}) : null,
+      job.location ? el('span', {className: 'hint', text: job.location}) : null,
+      job.source ? el('span', {className: 'badge manual', text: job.source}) : null,
+      job.source_url ? el('a', {href: job.source_url, target: '_blank', rel: 'noopener noreferrer', text: 'Open source listing'}) : null,
+      actionButton('Clear selection', '', clearSelectedJob)
+    ]);
+    panel.replaceChildren(row, el('p', {className: 'hint', text: 'Job matching and new applications below use this selected job.'}));
+  }
+
+  function applySelectedJobToTracker(){
+    if (!selectedJobDetail) return;
+    const select = $('application-job');
+    if ([...select.options].some(option => option.value === selectedJobDetail.id)) select.value = selectedJobDetail.id;
+    $('application-title').value = selectedJobDetail.title || '';
+    $('application-company').value = selectedJobDetail.company || '';
+  }
+
+  function resetSelectionState(){
+    selectedJobId = null;
+    selectedJobDetail = null;
+    try { sessionStorage.removeItem('careerpilot.selectedJobId'); } catch (_err) { /* ignore */ }
+    updateSelectedJobUI();
+    jobResult.replaceChildren();
+  }
+
+  async function clearSelectedJob(){
+    resetSelectionState();
+    $('application-job').value = '';
+    $('application-title').value = '';
+    $('application-company').value = '';
+    await refreshJobs();
+  }
+
+  async function selectJob(jobId, options){
+    const opts = options || {};
+    try {
+      const detail = await api('/api/v1/jobs/' + jobId);
+      selectedJobId = jobId;
+      selectedJobDetail = detail.job;
+      try { sessionStorage.setItem('careerpilot.selectedJobId', jobId); } catch (_err) { /* ignore */ }
+      renderJobAnalysis(selectedJobDetail);
+      updateSelectedJobUI();
+      await refreshJobs();
+      applySelectedJobToTracker();
+      if (opts.scroll) $('jobs-section').scrollIntoView({behavior: 'smooth', block: 'start'});
+      return true;
+    } catch (error) {
+      resetSelectionState();
+      await refreshJobs();
+      alert(error.message);
+      return false;
+    }
+  }
+
   async function refreshJobs(){
     try {
       const data = await api('/api/v1/jobs');
+      jobsCache = data.jobs || [];
       const jobSelect = $('application-job');
       const currentJob = jobSelect.value;
+      if (selectedJobId && !jobsCache.some(job => job.id === selectedJobId)) resetSelectionState();
       const options = [el('option', {value: '', text: 'No linked job'})];
-      for (const job of data.jobs) {
+      for (const job of jobsCache) {
         options.push(el('option', {value: job.id, text: (job.title || 'Untitled role') + (job.company ? ' — ' + job.company : '')}));
       }
       jobSelect.replaceChildren(...options);
-      if (data.jobs.some(job => job.id === currentJob)) jobSelect.value = currentJob;
+      const preferred = jobsCache.some(job => job.id === selectedJobId)
+        ? selectedJobId
+        : (jobsCache.some(job => job.id === currentJob) ? currentJob : '');
+      jobSelect.value = preferred;
       jobsList.replaceChildren();
-      if (!data.jobs.length) {
+      if (!jobsCache.length) {
         jobsList.appendChild(el('p', {className: 'hint', text: 'No job descriptions saved yet.'}));
         return;
       }
-      for (const job of data.jobs) {
-        const row = el('div', {className: 'panel', style: 'margin-bottom:.5rem'}, [
-          el('div', {className: 'row'}, [
-            el('strong', {text: job.title || 'Untitled role'}),
-            job.company ? el('span', {className: 'hint', text: job.company}) : null,
-            el('span', {className: 'badge', text: 'matched ' + (job.matched_count || 0) + ' / gaps ' + (job.gap_count || 0) + ' / ' + (job.coverage_percent || 0) + '%'})
-          ])
+      for (const job of jobsCache) {
+        const isSelected = job.id === selectedJobId;
+        const header = el('div', {className: 'row'}, [
+          el('strong', {text: job.title || 'Untitled role'}),
+          job.company ? el('span', {className: 'hint', text: job.company}) : null,
+          job.location ? el('span', {className: 'hint', text: job.location}) : null,
+          el('span', {className: 'badge', text: 'matched ' + (job.matched_count || 0) + ' / gaps ' + (job.gap_count || 0) + ' / ' + (job.coverage_percent || 0) + '%'}),
+          job.source ? el('span', {className: 'badge manual', text: job.source}) : null,
+          isSelected ? el('span', {className: 'badge accepted', text: 'selected'}) : null
         ]);
+        const row = el('div', {className: 'panel', style: 'margin-bottom:.5rem'}, [header]);
+        if (job.source_url) {
+          row.appendChild(el('div', {className: 'row', style: 'margin-top:.25rem'}, [
+            el('a', {href: job.source_url, target: '_blank', rel: 'noopener noreferrer', text: 'Open source listing'})
+          ]));
+        }
         const actions = el('div', {className: 'row', style: 'margin-top:.35rem'});
+        actions.appendChild(actionButton(isSelected ? 'Selected' : 'Select this job', isSelected ? '' : 'primary', () => selectJob(job.id)));
         actions.appendChild(actionButton('View analysis', '', async () => {
-          try { const detail = await api('/api/v1/jobs/' + job.id); renderJobAnalysis(detail.job); }
-          catch (error) { alert(error.message); }
+          try {
+            const detail = await api('/api/v1/jobs/' + job.id);
+            renderJobAnalysis(detail.job);
+            if (job.id === selectedJobId) {
+              selectedJobDetail = detail.job;
+              updateSelectedJobUI();
+            }
+          } catch (error) { alert(error.message); }
         }));
         actions.appendChild(actionButton('Delete', 'danger', async () => {
           if (!confirm('Delete this job description?')) return;
@@ -631,9 +739,8 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
         body: JSON.stringify({title: $('job-title').value || null, company: $('job-company').value || null, text: text})
       });
       $('job-form').reset();
-      jobMsg.textContent = 'Saved and analyzed against your current reviewed profile.';
-      renderJobAnalysis(data.job);
-      await refreshJobs();
+      await selectJob(data.job.id);
+      jobMsg.textContent = 'Saved, analyzed and selected against your current reviewed profile.';
     } catch (error) {
       jobMsg.className = 'msg error';
       jobMsg.textContent = error.message;
@@ -644,6 +751,121 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     window.location.href = '/api/v1/profile/export';
   });
 
+  function isSearchResultSelected(item){
+    if (!selectedJobDetail) return false;
+    if (item.url && selectedJobDetail.source_url === item.url) return true;
+    return (selectedJobDetail.title || '') === (item.title || '')
+      && (selectedJobDetail.company || '') === (item.company || '');
+  }
+
+  async function selectSearchResult(item, msgNode){
+    const messageNode = msgNode || jobSearchMsg;
+    messageNode.className = 'msg';
+    messageNode.textContent = 'Selecting job...';
+    try {
+      const existing = jobsCache.find(job => item.url && job.source_url === item.url)
+        || jobsCache.find(job => (job.title || '') === (item.title || '') && (job.company || '') === (item.company || ''));
+      let jobId = existing ? existing.id : null;
+      if (!jobId) {
+        const fallbackText = [item.title, item.company, (item.tags || []).join(' '), item.snippet]
+          .filter(Boolean).join('\n');
+        const text = (item.description || fallbackText || item.title || 'Job listing').trim();
+        const created = await api('/api/v1/jobs', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            title: item.title || null,
+            company: item.company || null,
+            location: item.location || null,
+            source: item.source || null,
+            source_url: item.url || null,
+            text: text
+          })
+        });
+        jobId = created.job.id;
+      }
+      const selected = await selectJob(jobId, {scroll: true});
+      renderJobSearchResults();
+      renderAutoMatchResults();
+      if (!selected) return;
+      messageNode.textContent = existing
+        ? 'Selected the existing saved job for analysis and applications.'
+        : 'Saved and selected the job for analysis and applications.';
+    } catch (error) {
+      messageNode.className = 'msg error';
+      messageNode.textContent = error.message;
+    }
+  }
+
+  function renderSearchResultCards(container, results, msgNode, emptyText){
+    container.replaceChildren();
+    if (!results.length) {
+      container.appendChild(el('p', {className: 'hint', text: emptyText}));
+      return;
+    }
+    for (const item of results) {
+      const match = item.match || {};
+      const isSelected = isSearchResultSelected(item);
+      const header = el('div', {className: 'row'}, [
+        el('a', {href: item.url, target: '_blank', rel: 'noopener noreferrer', text: item.title}),
+        el('span', {className: 'hint', text: (item.company || '') + (item.location ? ' · ' + item.location : '')}),
+        el('span', {className: 'badge', text: 'matched ' + (match.matched_count || 0) + ' · ' + (match.coverage_percent || 0) + '%'}),
+        el('span', {className: 'badge manual', text: item.source}),
+        isSelected ? el('span', {className: 'badge accepted', text: 'selected'}) : null
+      ]);
+      const panel = el('div', {className: 'claim'}, [header]);
+      if (item.snippet) panel.appendChild(el('p', {className: 'evidence', text: item.snippet}));
+      if ((match.matched_terms || []).length) {
+        panel.appendChild(el('div', {className: 'hint', text: 'Matched terms: ' + match.matched_terms.join(', ')}));
+      }
+      if ((match.gap_terms || []).length) {
+        panel.appendChild(el('div', {className: 'hint', text: 'Possible gaps: ' + match.gap_terms.join(', ')}));
+      }
+      const actions = el('div', {className: 'row', style: 'margin-top:.45rem'}, [
+        actionButton(isSelected ? 'Selected' : 'Select this job', isSelected ? '' : 'primary', () => selectSearchResult(item, msgNode))
+      ]);
+      panel.appendChild(actions);
+      container.appendChild(panel);
+    }
+  }
+
+  function renderJobSearchResults(){
+    renderSearchResultCards(jobSearchResults, lastSearchResults, jobSearchMsg, 'No matching listings found. Try a broader job title or check your reviewed profile skills.');
+  }
+
+  function renderAutoMatchResults(){
+    renderSearchResultCards(autoMatchResultsContainer, autoMatchResults, autoMatchMsg, 'No matching listings found for the queries derived from your reviewed profile.');
+  }
+
+  $('auto-match-btn').addEventListener('click', async () => {
+    autoMatchMsg.className = 'msg';
+    autoMatchMsg.textContent = 'Deriving search queries from your reviewed profile and searching job APIs...';
+    autoMatchResultsContainer.replaceChildren();
+    autoMatchResults = [];
+    try {
+      const data = await api('/api/v1/jobs/search-auto', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({limit: 20})
+      });
+      autoMatchResults = data.results || [];
+      renderAutoMatchResults();
+      const queries = (data.queries || []).join(' | ');
+      const providers = (data.providers_used || []).join(', ') || 'none';
+      let summary = 'Queries from your reviewed resume: ' + queries + '. Searched via ' + providers
+        + '; found ' + (data.total_found || 0) + ' listings, showing top ' + autoMatchResults.length + '.';
+      if (data.warnings && data.warnings.length) summary += ' Warnings: ' + data.warnings.join(', ') + '.';
+      if (data.pending_claims) summary += ' ' + data.pending_claims + ' pending claims were not used for automatic matching.';
+      autoMatchMsg.textContent = summary;
+      if (autoMatchResults.length) {
+        await selectSearchResult(autoMatchResults[0], autoMatchMsg);
+      }
+    } catch (error) {
+      autoMatchMsg.className = 'msg error';
+      autoMatchMsg.textContent = error.message;
+    }
+  });
+
   $('job-search-form').addEventListener('submit', async ev => {
     ev.preventDefault();
     jobSearchMsg.className = 'msg';
@@ -651,6 +873,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     if (!title) { jobSearchMsg.className = 'msg error'; jobSearchMsg.textContent = 'Enter a job title first.'; return; }
     jobSearchMsg.textContent = 'Searching public job sources...';
     jobSearchResults.replaceChildren();
+    lastSearchResults = [];
     try {
       const data = await api('/api/v1/jobs/search', {
         method: 'POST',
@@ -663,28 +886,8 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
       if (data.warnings && data.warnings.length) summary += ' Warnings: ' + data.warnings.join(', ') + '.';
       if (data.pending_claims) summary += ' ' + data.pending_claims + ' pending claims were not used for ranking.';
       jobSearchMsg.textContent = summary;
-      if (!(data.results || []).length) {
-        jobSearchResults.appendChild(el('p', {className: 'hint', text: 'No matching listings found. Try a broader job title or check your reviewed profile skills.'}));
-        return;
-      }
-      for (const item of data.results) {
-        const match = item.match || {};
-        const header = el('div', {className: 'row'}, [
-          el('a', {href: item.url, target: '_blank', rel: 'noopener noreferrer', text: item.title}),
-          el('span', {className: 'hint', text: (item.company || '') + (item.location ? ' · ' + item.location : '')}),
-          el('span', {className: 'badge', text: 'matched ' + (match.matched_count || 0) + ' · ' + (match.coverage_percent || 0) + '%'}),
-          el('span', {className: 'badge manual', text: item.source})
-        ]);
-        const panel = el('div', {className: 'claim'}, [header]);
-        if (item.snippet) panel.appendChild(el('p', {className: 'evidence', text: item.snippet}));
-        if ((match.matched_terms || []).length) {
-          panel.appendChild(el('div', {className: 'hint', text: 'Matched terms: ' + match.matched_terms.join(', ')}));
-        }
-        if ((match.gap_terms || []).length) {
-          panel.appendChild(el('div', {className: 'hint', text: 'Possible gaps: ' + match.gap_terms.join(', ')}));
-        }
-        jobSearchResults.appendChild(panel);
-      }
+      lastSearchResults = data.results || [];
+      renderJobSearchResults();
     } catch (error) {
       jobSearchMsg.className = 'msg error';
       jobSearchMsg.textContent = error.message;
@@ -705,9 +908,8 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     try {
       const data = await api('/api/v1/jobs/upload', {method: 'POST', body: form});
       $('job-upload-form').reset();
-      msg.textContent = 'Uploaded and analyzed.';
-      renderJobAnalysis(data.job);
-      await refreshJobs();
+      await selectJob(data.job.id);
+      msg.textContent = 'Uploaded, analyzed and selected.';
     } catch (error) {
       msg.className = 'msg error';
       msg.textContent = error.message;
@@ -821,6 +1023,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
         body: JSON.stringify(payload)
       });
       $('application-form').reset();
+      applySelectedJobToTracker();
       applicationMsg.textContent = 'Application added.';
       renderApplicationDetail(data.application);
       await refreshApplications();
@@ -833,6 +1036,12 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
   $('filter-status').addEventListener('change', refreshQueue);
   $('filter-section').addEventListener('change', refreshQueue);
   $('refresh-queue').addEventListener('click', () => { refreshQueue(); refreshProfile(); });
+  $('application-job').addEventListener('change', () => {
+    const value = $('application-job').value;
+    if (value === selectedJobId) return;
+    if (value) selectJob(value);
+    else clearSelectedJob();
+  });
   $('approve-all').addEventListener('click', async () => {
     const msg = $('approve-all-msg');
     if (!confirm('Approve every pending claim? All pending claims will be accepted into your reviewed profile.')) return;
@@ -880,6 +1089,7 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     catch (_error) { me = null; }
     if (!me) {
       who.textContent = 'Not signed in';
+      if (selectedJobDetail) resetSelectionState();
       authSection.hidden = false; workspace.hidden = true;
       return;
     }
@@ -887,6 +1097,18 @@ code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.8rem}
     authSection.hidden = true; workspace.hidden = false;
     await refreshDocs();
     await Promise.all([refreshQueue(), refreshProfile(), refreshJobs(), refreshApplications()]);
+    if (selectedJobId && !selectedJobDetail) {
+      try {
+        const detail = await api('/api/v1/jobs/' + selectedJobId);
+        selectedJobDetail = detail.job;
+        renderJobAnalysis(selectedJobDetail);
+        updateSelectedJobUI();
+        applySelectedJobToTracker();
+      } catch (_error) {
+        resetSelectionState();
+        await refreshJobs();
+      }
+    }
   }
 
   refreshAll();

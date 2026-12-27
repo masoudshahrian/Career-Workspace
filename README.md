@@ -67,8 +67,9 @@ docker compose -f infra/docker-compose.yml up -d --build
 #   GET  /api/v1/profile                (reviewed canonical profile only)
 #   GET  /api/v1/profile/export         (download reviewed canonical JSON)
 #   POST /api/v1/profile/claims         (explicit manual entry)
-#   POST /api/v1/jobs                   (paste JD -> deterministic evidence-cited analysis)
-#   POST /api/v1/jobs/search            (job title + reviewed profile -> public job APIs)
+#   POST /api/v1/jobs                   (paste/select JD -> deterministic evidence-cited analysis; optional location/source/source_url)
+#   POST /api/v1/jobs/search            (job title + reviewed profile -> public job APIs; results can be saved/selected as jobs)
+#   POST /api/v1/jobs/search-auto       (queries derived from reviewed profile -> ranked public listings; auto-match)
 #   POST /api/v1/jobs/upload            (PDF/DOCX/TXT JD file -> extracted text + analysis)
 #   GET  /api/v1/jobs, GET /api/v1/jobs/{id}, POST /api/v1/jobs/{id}/analyze, DELETE /api/v1/jobs/{id}
 #   POST /api/v1/applications           (tracked application, optional linked job)

@@ -6,8 +6,10 @@ from .web import (
     fetch_jobicy,
     fetch_remotive,
     profile_keywords,
+    profile_queries,
     rank_listings,
     search_web_jobs,
+    search_web_jobs_for_profile,
 )
 
 __all__ = [
@@ -16,6 +18,8 @@ __all__ = [
     "fetch_jobicy",
     "fetch_remotive",
     "profile_keywords",
+    "profile_queries",
     "rank_listings",
     "search_web_jobs",
+    "search_web_jobs_for_profile",
 ]
